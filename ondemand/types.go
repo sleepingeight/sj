@@ -129,7 +129,8 @@ func (o Object) Value() Value { return o.v }
 
 // Array is an on-demand array cursor.
 type Array struct {
-	v Value
+	v   Value
+	pos int
 }
 
 // Value returns the array as a Value.
