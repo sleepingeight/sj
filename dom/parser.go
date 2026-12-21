@@ -43,8 +43,13 @@ func isJSONWhitespace(c byte) bool {
 	return c == ' ' || c == '\t' || c == '\n' || c == '\r'
 }
 
-func isAlnumByte(c byte) bool {
-	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+// isAtomTerminator reports whether c may legally follow a JSON atom.
+func isAtomTerminator(c byte) bool {
+	switch c {
+	case ' ', '\t', '\n', '\r', '{', '}', '[', ']', ',', ':':
+		return true
+	}
+	return false
 }
 
 func isPlainStringByte(c byte) bool {
@@ -58,7 +63,7 @@ func isTinyScalarBodyByte(c byte) bool {
 		return false
 	}
 	switch c {
-	case ' ', '\t', '\n', '\r', '[', ']', '{', '}', ',', ':', '"':
+	case ' ', '\t', '\n', '\r', '[', ']', '{', '}', ',', ':':
 		return false
 	}
 	return true
@@ -118,7 +123,7 @@ func (p *Parser) tryParseLoneScalar(b []byte, n int) (Element, bool, error) {
 			match = tokLen == 4 && b[start+1] == 'u' && b[start+2] == 'l' && b[start+3] == 'l'
 		}
 		if !match {
-			direct := tokLen <= litLen || isAlnumByte(b[start+litLen])
+			direct := tokLen <= litLen || !isAtomTerminator(b[start+litLen])
 			if direct && tinyScalarBodySafe(b[start:end]) {
 				p.indexes = append(p.indexes[:0], uint32(start), uint32(n), uint32(n))
 				return Element{}, true, errAt(code, int64(start))

@@ -329,7 +329,7 @@ func (tp *tinyParser) tryParseFlatObjectFast() (parsed, incomplete bool) {
 				}
 				tag, end = tagNull, start+4
 			}
-			if end < n && isAlnumByte(b[end]) {
+			if end < n && !isAtomTerminator(b[end]) {
 				return false, false
 			}
 			tp.idx = append(tp.idx, uint32(start))
@@ -658,7 +658,7 @@ func (tp *tinyParser) parseAtomCell() bool {
 		}
 		tag, end = tagNull, start+4
 	}
-	if end < tp.n && isAlnumByte(tp.b[end]) {
+	if end < tp.n && !isAtomTerminator(tp.b[end]) {
 		return false
 	}
 	tp.idx = append(tp.idx, uint32(start))
