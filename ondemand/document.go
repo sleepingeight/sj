@@ -226,3 +226,7 @@ func (d *Document) CurrentDepth() int { return d.Root().CurrentDepth() }
 
 // AtEnd reports whether the document is fully consumed without a fatal error.
 func (d *Document) AtEnd() bool { return d.Root().AtEnd() }
+
+// Validate walks the whole document and validates grammar, escapes, and
+// nesting limits without consuming it.
+func (d *Document) Validate() error { return d.Root().Validate() }

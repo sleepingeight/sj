@@ -583,3 +583,80 @@ func (v Value) FindFieldUnordered(key string) (Value, error) {
 	}
 	return o.FindFieldUnordered(key)
 }
+
+// CountFields counts object members.
+func (o Object) CountFields() (int, error) {
+	it := o.v.it
+	if it == nil || o.v.start >= it.idxLen || it.byteAt(o.v.start) != '{' {
+		return 0, staticError(sjerr.CodeIncorrectType)
+	}
+	if o.v.start+1 >= it.idxLen {
+		it.markDead()
+		return 0, errAt(sjerr.CodeIncompleteArrayOrObject, int64(it.n))
+	}
+	count := it.idxLen
+	p := o.v.start + 1
+	n := 0
+	for {
+		if p >= count {
+			it.markDead()
+			return 0, errAt(sjerr.CodeIncompleteArrayOrObject, int64(it.n))
+		}
+		c := it.byteAt(p)
+		if c == '}' {
+			it.noteContainerEnd(o.v.start, p+1)
+			return n, nil
+		}
+		if c != '"' {
+			it.markDead()
+			return 0, errAt(sjerr.CodeTape, int64(it.at(p)))
+		}
+		if p+1 >= count || p+2 >= count {
+			it.markDead()
+			return 0, errAt(sjerr.CodeIncompleteArrayOrObject, int64(it.n))
+		}
+		if it.byteAt(p+2) != ':' {
+			it.markDead()
+			return 0, errAt(sjerr.CodeTape, int64(it.at(p)))
+		}
+		p += 3
+		if p >= count {
+			it.markDead()
+			return 0, errAt(sjerr.CodeIncompleteArrayOrObject, int64(it.n))
+		}
+		cv := it.byteAt(p)
+		switch cv {
+		case '"':
+			if p+1 >= count {
+				return 0, errAt(sjerr.CodeUnclosedString, int64(it.n))
+			}
+			p += 2
+		case '{', '[':
+			end, err := (Value{it: it, start: p}).skipValue(p)
+			if err != nil {
+				return 0, err
+			}
+			p = end
+		case '}', ']', ',', ':':
+			it.markDead()
+			return 0, errAt(sjerr.CodeTape, int64(it.at(p)))
+		default:
+			p++
+		}
+		n++
+		if p >= count {
+			it.markDead()
+			return 0, errAt(sjerr.CodeIncompleteArrayOrObject, int64(it.n))
+		}
+		switch it.byteAt(p) {
+		case ',':
+			p++
+		case '}':
+			it.noteContainerEnd(o.v.start, p+1)
+			return n, nil
+		default:
+			it.markDead()
+			return 0, errAt(sjerr.CodeTape, int64(it.at(p)))
+		}
+	}
+}

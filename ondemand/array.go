@@ -121,6 +121,7 @@ func (a Array) CountElements() (int, error) {
 	n := 0
 	for {
 		if p >= count {
+			it.markDead()
 			return 0, errAt(sjerr.CodeIncompleteArrayOrObject, int64(it.n))
 		}
 		c := it.byteAt(p)
@@ -129,8 +130,8 @@ func (a Array) CountElements() (int, error) {
 			it.noteContainerEnd(a.v.start, p+1)
 			return n, nil
 		case ',':
-			p++
-			continue
+			it.markDead()
+			return 0, errAt(sjerr.CodeTape, int64(it.at(p)))
 		case '"':
 			if p+1 >= count {
 				return 0, errAt(sjerr.CodeUnclosedString, int64(it.n))
@@ -142,18 +143,26 @@ func (a Array) CountElements() (int, error) {
 				return 0, err
 			}
 			p = end
+		case '}', ':':
+			it.markDead()
+			return 0, errAt(sjerr.CodeTape, int64(it.at(p)))
 		default:
 			p++
 		}
 		n++
-		if p < count {
-			switch it.byteAt(p) {
-			case ',':
-				p++
-			case ']':
-				it.noteContainerEnd(a.v.start, p+1)
-				return n, nil
-			}
+		if p >= count {
+			it.markDead()
+			return 0, errAt(sjerr.CodeIncompleteArrayOrObject, int64(it.n))
+		}
+		switch it.byteAt(p) {
+		case ',':
+			p++
+		case ']':
+			it.noteContainerEnd(a.v.start, p+1)
+			return n, nil
+		default:
+			it.markDead()
+			return 0, errAt(sjerr.CodeTape, int64(it.at(p)))
 		}
 	}
 }
