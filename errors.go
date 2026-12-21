@@ -205,6 +205,13 @@ func errorFromInternal(err error) error {
 	return err
 }
 
+// ErrorAt returns the shared error for code and offset. Errors with offsets
+// below 64 share immutable table entries, and callers must not modify the
+// returned error. The error also matches the category sentinel for code.
+func ErrorAt(code Code, offset int64) *Error {
+	return newError(code, offset)
+}
+
 // CodeOf returns the code carried by err. It returns CodeOK when err is nil,
 // CodeUnexpected when err carries no parser error code, and otherwise the code
 // from the first parser error in err's error tree.
