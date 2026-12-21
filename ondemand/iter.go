@@ -22,6 +22,8 @@ type iterator struct {
 	pos         int
 	scratch     []byte
 	viewScratch []byte
+	cache       [2]objectCursorSlot
+	objectPos   map[int]objectCursor
 }
 
 func (it *iterator) isDead() bool { return it.maxDepth&depthDead != 0 }
@@ -53,6 +55,11 @@ func (it *iterator) reset(b []byte, n int, idx []uint32, maxDepth uint32) {
 	it.maxDepth = maxDepth
 	it.scratch = it.scratch[:0]
 	it.viewScratch = it.viewScratch[:0]
+	it.cache[0].key = 0
+	it.cache[1].key = 0
+	if it.objectPos != nil {
+		clear(it.objectPos)
+	}
 }
 
 var skipDelta = func() (t [256]int8) {

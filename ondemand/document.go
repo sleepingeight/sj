@@ -208,3 +208,15 @@ func (d *Document) NumberInString() (Number, error) {
 	}
 	return v, d.rootScalarDone()
 }
+
+// FindField returns the named root-object field, searching from the current
+// object cursor and comparing raw key bytes.
+func (d *Document) FindField(key string) (Value, error) {
+	return d.Root().FindField(key)
+}
+
+// FindFieldUnordered searches from the current position and then restarts from
+// the beginning of the root object if needed.
+func (d *Document) FindFieldUnordered(key string) (Value, error) {
+	return d.Root().FindFieldUnordered(key)
+}
