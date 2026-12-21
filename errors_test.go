@@ -25,6 +25,8 @@ func (e asError) As(target any) bool {
 	return ok
 }
 
+// TestCodeOf checks that error codes survive direct use, wrapping, joining,
+// and custom errors.As implementations.
 func TestCodeOf(t *testing.T) {
 	direct := &sj.Error{Code: sj.CodeBigint, Offset: 12}
 	wrapped := fmt.Errorf("outer: %w", fmt.Errorf("inner: %w", direct))
@@ -54,10 +56,14 @@ func TestCodeOf(t *testing.T) {
 	}
 }
 
+// TestErrorUnwrapTerminates checks that every code reaches a terminal
+// category sentinel and remains visible through errors.Is and errors.AsType.
 func TestErrorUnwrapTerminates(t *testing.T) {
 	for code := range sj.CodeNumCodes {
 		t.Run(strconv.Itoa(int(code)), func(t *testing.T) {
 			original := &sj.Error{Code: code, Offset: 7}
+
+			// The unwrap chain must terminate for every code.
 			var current error = original
 			for depth := 0; current != nil; depth++ {
 				if depth == 3 {
@@ -65,6 +71,7 @@ func TestErrorUnwrapTerminates(t *testing.T) {
 				}
 				current = errors.Unwrap(current)
 			}
+
 			wrapped := fmt.Errorf("parse: %w", original)
 			if errors.Is(wrapped, io.EOF) {
 				t.Fatal("parse error matched EOF")
@@ -77,6 +84,7 @@ func TestErrorUnwrapTerminates(t *testing.T) {
 					t.Fatal("category sentinel must end the unwrap chain")
 				}
 			}
+
 			got, ok := errors.AsType[*sj.Error](wrapped)
 			if !ok || got != original || got.Offset != 7 {
 				t.Fatal("wrapped error lost code or offset")
@@ -85,6 +93,7 @@ func TestErrorUnwrapTerminates(t *testing.T) {
 	}
 }
 
+// TestIsFatalCodes checks which codes identify unrecoverable parser state.
 func TestIsFatalCodes(t *testing.T) {
 	tests := []struct {
 		name string
@@ -109,6 +118,7 @@ func TestIsFatalCodes(t *testing.T) {
 	}
 }
 
+// TestCodeString checks stable message text and out-of-range fallback.
 func TestCodeString(t *testing.T) {
 	tests := []struct {
 		name string
@@ -128,7 +138,11 @@ func TestCodeString(t *testing.T) {
 				"missing or superfluous commas, braces, missing keys, etc.  " +
 				"This is a fatal and unrecoverable error.",
 		},
-		{name: "utf8", code: sj.CodeUTF8, want: "UTF8_ERROR: The input is not valid UTF-8"},
+		{
+			name: "utf8",
+			code: sj.CodeUTF8,
+			want: "UTF8_ERROR: The input is not valid UTF-8",
+		},
 		{name: "empty", code: sj.CodeEmpty, want: "EMPTY: no JSON found"},
 		{
 			name: "unclosed-string",
@@ -145,7 +159,8 @@ func TestCodeString(t *testing.T) {
 		{
 			name: "no-such-field",
 			code: sj.CodeNoSuchField,
-			want: "NO_SUCH_FIELD: The JSON field referenced does not exist in this object.",
+			want: "NO_SUCH_FIELD: The JSON field referenced does not exist in " +
+				"this object.",
 		},
 		{
 			name: "out-of-range",
@@ -172,6 +187,7 @@ func TestCodeString(t *testing.T) {
 		})
 	}
 
+	// Every valid code must produce the "NAME: message" form.
 	for code := range sj.CodeNumCodes {
 		message := code.String()
 		if message == "unknown error" || !strings.Contains(message, ": ") {
@@ -180,6 +196,7 @@ func TestCodeString(t *testing.T) {
 	}
 }
 
+// TestErrorFormatting checks nil, offset-less, and offset-bearing error text.
 func TestErrorFormatting(t *testing.T) {
 	tests := []struct {
 		name string
