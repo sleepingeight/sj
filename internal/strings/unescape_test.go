@@ -458,6 +458,9 @@ func TestUnescapeStringAllocations(t *testing.T) {
 }
 
 func TestUnescapeStringNilDestinationAllocations(t *testing.T) {
+	if raceDetectorEnabled {
+		t.Skip("race detector adds allocation overhead")
+	}
 	tests := []struct {
 		name       string
 		token      []byte
