@@ -173,6 +173,38 @@ func sentinelFor(c Code) error {
 	return nil
 }
 
+const _smallOffsetErrorLimit = 64
+const _smallOffsetErrorStride = 64
+
+var _smallOffsetErrors = func() [_smallOffsetErrorLimit][_smallOffsetErrorStride]Error {
+	var errs [_smallOffsetErrorLimit][_smallOffsetErrorStride]Error
+	for off := range _smallOffsetErrorLimit {
+		for c := range int(CodeNumCodes) {
+			errs[off][c] = Error{Code: Code(c), Offset: int64(off)}
+		}
+	}
+	return errs
+}()
+
+func newError(c Code, off int64) *Error {
+	if uint64(off) < _smallOffsetErrorLimit {
+		return &_smallOffsetErrors[off][c&63]
+	}
+	return &Error{Code: c, Offset: off}
+}
+
+// errorFromInternal converts an internal parser error to the public error
+// type while preserving its code and offset.
+func errorFromInternal(err error) error {
+	if err == nil {
+		return nil
+	}
+	if e, ok := errors.AsType[*sjerr.Error](err); ok {
+		return newError(Code(e.Code), e.Offset)
+	}
+	return err
+}
+
 // CodeOf returns the code carried by err. It returns CodeOK when err is nil,
 // CodeUnexpected when err carries no parser error code, and otherwise the code
 // from the first parser error in err's error tree.
