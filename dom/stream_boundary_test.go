@@ -3,6 +3,8 @@ package dom
 import (
 	"io"
 	"math/rand"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strconv"
 	"strings"
@@ -794,5 +796,29 @@ func TestStreamBoundaryGeneratedAdjacency(t *testing.T) {
 		}
 		b.WriteString(tails[rng.Intn(len(tails))])
 		streamBoundaryAssertMatchesReference(t, "trial="+strconv.Itoa(trial), []byte(b.String()))
+	}
+}
+
+func TestStreamBoundaryCorpusConcatenation(t *testing.T) {
+	for _, pattern := range []string{
+		"../testdata/corpus/jsonchecker/pass*.json",
+		"../testdata/corpus/jsonchecker/minefield/y_*.json",
+	} {
+		files, err := filepath.Glob(pattern)
+		if err != nil || len(files) == 0 {
+			t.Fatalf("pattern %s: files=%d err=%v", pattern, len(files), err)
+		}
+		var noSeparator, newlineSeparated []byte
+		for _, file := range files {
+			data, err := os.ReadFile(file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			noSeparator = append(noSeparator, data...)
+			newlineSeparated = append(newlineSeparated, data...)
+			newlineSeparated = append(newlineSeparated, '\n')
+		}
+		streamBoundaryAssertMatchesReference(t, pattern+" no separator", noSeparator)
+		streamBoundaryAssertMatchesReference(t, pattern+" newline separated", newlineSeparated)
 	}
 }
