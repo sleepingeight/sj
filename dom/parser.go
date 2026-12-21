@@ -22,11 +22,14 @@ const (
 // previous document. Allocate with a positive capacity discards the current
 // document.
 type Parser struct {
-	indexes     []uint32
-	doc         domStore
-	fileBuf     []byte
-	capacity    int
-	maxCapacity int
+	streamIndexes []uint32
+	streamStarts  []int
+	indexes       []uint32
+	doc           domStore
+	fileBuf       []byte
+	streamShared  *streamShared
+	capacity      int
+	maxCapacity   int
 	// MaxDepth limits nesting depth. A nonpositive value selects the default.
 	MaxDepth int
 	// NumberAsString preserves out-of-range integers as big-integer tokens.

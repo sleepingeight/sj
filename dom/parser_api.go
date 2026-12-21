@@ -239,6 +239,7 @@ func (p *Parser) parseInput(padded []byte, n int) (Element, error) {
 		}
 	}
 
+	p.invalidateDoc()
 	idx, err := stage1.ScanIndexes(padded[:n], n, p.indexes[:0])
 	p.indexes = idx
 	if err != nil {
