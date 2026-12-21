@@ -148,6 +148,18 @@ func TestUnescapeStringErrors(t *testing.T) {
 	}
 }
 
+func TestUnescapeStringTruncatedUnicodeTightCapacity(t *testing.T) {
+	for _, body := range []string{`\u`, `\u0`, `\u00`, `\u000`} {
+		t.Run(body, func(t *testing.T) {
+			token := []byte(`"` + body + `"`)
+			dst := make([]byte, 0, len(body))
+
+			_, err := sjstrings.UnescapeString(token, 0, len(token), dst)
+			checkUnescapeError(t, err, sj.CodeString, 1)
+		})
+	}
+}
+
 func TestUnescapeStringReturnsDecodedPrefixOnError(t *testing.T) {
 	t.Run("control byte", func(t *testing.T) {
 		token := []byte("\"hello\x01world\"")
@@ -437,6 +449,52 @@ func TestUnescapeStringAllocations(t *testing.T) {
 			})
 			if allocs != 0 {
 				t.Fatalf("UnescapeString allocations = %.2f, want 0", allocs)
+			}
+			if _unescapeErrorSink != nil {
+				t.Fatalf("UnescapeString error = %v", _unescapeErrorSink)
+			}
+		})
+	}
+}
+
+func TestUnescapeStringNilDestinationAllocations(t *testing.T) {
+	tests := []struct {
+		name       string
+		token      []byte
+		wantAllocs float64
+	}{
+		{name: "empty", token: []byte(`""`), wantAllocs: 0},
+		{
+			name:       "plain",
+			token:      []byte(`"` + stdstrings.Repeat("plain", 60) + `"`),
+			wantAllocs: 1,
+		},
+		{
+			name:       "escaped",
+			token:      []byte(`"` + stdstrings.Repeat(`\n`, 60) + `"`),
+			wantAllocs: 1,
+		},
+		{
+			name:       "unicode",
+			token:      []byte(`"` + stdstrings.Repeat(`\u0041`, 60) + `"`),
+			wantAllocs: 1,
+		},
+		{
+			name:       "surrogate pairs",
+			token:      []byte(`"` + stdstrings.Repeat(`\uD83D\uDE00`, 32) + `"`),
+			wantAllocs: 1,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			allocs := testing.AllocsPerRun(100, func() {
+				_unescapeSink, _unescapeErrorSink = sjstrings.UnescapeString(
+					tt.token, 0, len(tt.token), nil,
+				)
+			})
+			if allocs != tt.wantAllocs {
+				t.Fatalf("UnescapeString allocations = %.2f, want %.0f",
+					allocs, tt.wantAllocs)
 			}
 			if _unescapeErrorSink != nil {
 				t.Fatalf("UnescapeString error = %v", _unescapeErrorSink)

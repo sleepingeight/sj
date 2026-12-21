@@ -4,6 +4,7 @@ package strings
 import (
 	"encoding/binary"
 	"math/bits"
+	"slices"
 
 	"github.com/sleepingeight/sj/internal/sjerr"
 	"github.com/sleepingeight/sj/internal/stage1"
@@ -66,11 +67,14 @@ func copyAndFind64(src []byte, dst []byte) (stringChunkMasks, int) {
 // the successfully decoded prefix.
 //
 // dst must not alias b. The decoder may overwrite bytes in dst's spare
-// capacity beyond its input length. It allocates only when dst does not have
-// enough capacity.
+// capacity beyond its input length. UnescapeString reserves capacity for the
+// raw token content before decoding. It performs at most one allocation and
+// may allocate even when the decoded result would fit in dst's spare capacity.
 func UnescapeString(b []byte, start int, end int, dst []byte) ([]byte, error) {
 	i := start + 1
 	last := end - 1 // index of closing quote
+	// Decoding never expands a token beyond its raw content length.
+	dst = slices.Grow(dst, end-start-2)
 	for i < last {
 		// Handle a leading escape or control byte directly so escaped runs
 		// avoid a speculative chunk copy that would be discarded.
@@ -106,11 +110,7 @@ func UnescapeString(b []byte, start int, end int, dst []byte) ([]byte, error) {
 		// event there. Plain chunks use one call for 64 bytes.
 		if i+64 <= last {
 			base := len(dst)
-			if cap(dst)-base < 64 {
-				dst = append(dst, make([]byte, 64)...)
-			} else {
-				dst = dst[:base+64]
-			}
+			dst = dst[:base+64]
 			m, scanned := copyAndFind64(b[i:i+64], dst[base:base+64])
 			if scanned < 64 {
 				dst = dst[:base+scanned]
@@ -165,11 +165,7 @@ func UnescapeString(b []byte, start int, end int, dst []byte) ([]byte, error) {
 		// event are truncated away below.
 		if i+32 <= last {
 			base := len(dst)
-			if cap(dst)-base < 32 {
-				dst = append(dst, make([]byte, 32)...)
-			} else {
-				dst = dst[:base+32]
-			}
+			dst = dst[:base+32]
 			m := copyAndFind32(b[i:i+32], dst[base:base+32])
 			bs, ctrl := m.backslashes, m.controls
 			bsDist, ctrlDist := -1, -1
@@ -321,9 +317,8 @@ func appendUnicodeRun(b []byte, i int, last int, dst []byte) ([]byte, int, error
 		if i+1 >= last || b[i] != '\\' || b[i+1] != 'u' {
 			return dst, i, nil
 		}
-		if cap(dst)-len(dst) < 4 {
-			dst = append(dst, make([]byte, 64)...)
-			dst = dst[:len(dst)-64]
+		if i+6 > last {
+			return appendUnicodeRunSlow(b, i, last, dst)
 		}
 		buf := dst[:cap(dst)]
 		n := len(dst)
@@ -409,10 +404,6 @@ func appendUnicodeRunSlow(b []byte, i int, last int, dst []byte) ([]byte, int, e
 			}
 		} else if cp >= 0xDC00 && cp <= 0xDFFF {
 			return buf[:n], i, sjerr.At(sjerr.CodeString, int64(j))
-		}
-		if n+4 > len(buf) {
-			dst = append(dst[:n], make([]byte, 64)...)
-			buf = dst[:cap(dst)]
 		}
 		switch {
 		case cp < 0x80:
