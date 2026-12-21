@@ -14,6 +14,9 @@ const Padding = 64
 
 var _zeroPadding [Padding]byte
 
+// errIO is the shared error returned when file loading fails.
+var errIO = &Error{Code: CodeIO, Offset: -1}
+
 // padInput copies src into a reused buffer of len(src)+Padding with a zero
 // tail and returns the padded slice plus the real length.
 func padInput(dst, src []byte) ([]byte, int) {
@@ -76,36 +79,36 @@ func PageSize() int {
 func LoadFile(path string) (padded []byte, err error) {
 	f, openErr := os.Open(path)
 	if openErr != nil {
-		return nil, staticErrCode(CodeIO)
+		return nil, errIO
 	}
 	defer func() {
 		if closeErr := f.Close(); closeErr != nil && err == nil {
 			padded = nil
-			err = staticErrCode(CodeIO)
+			err = errIO
 		}
 	}()
 
 	info, statErr := f.Stat()
 	if statErr != nil {
-		return nil, staticErrCode(CodeIO)
+		return nil, errIO
 	}
 	if info.Mode().IsRegular() {
 		size := info.Size()
 		maxSize := int64(int(^uint(0)>>1) - Padding)
 		if size < 0 || size > maxSize {
-			return nil, staticErrCode(CodeIO)
+			return nil, errIO
 		}
 		n := int(size)
 		out := make([]byte, n+Padding)
 		if _, readErr := io.ReadFull(f, out[:n]); readErr != nil {
-			return nil, staticErrCode(CodeIO)
+			return nil, errIO
 		}
 		return out, nil
 	}
 
 	data, readErr := io.ReadAll(f)
 	if readErr != nil {
-		return nil, staticErrCode(CodeIO)
+		return nil, errIO
 	}
 	out, _ := padInput(nil, data)
 	return out, nil

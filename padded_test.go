@@ -532,10 +532,15 @@ func TestLoadFileAndPaddedString(t *testing.T) {
 		}
 	})
 
-	t.Run("missing files return CodeIO", func(t *testing.T) {
+	t.Run("missing files return shared CodeIO error", func(t *testing.T) {
 		missing := filepath.Join(dir, "missing.json")
-		if _, err := sj.LoadFile(missing); err == nil || sj.CodeOf(err) != sj.CodeIO {
-			t.Errorf("LoadFile missing: %v, want CodeIO", err)
+		_, firstErr := sj.LoadFile(missing)
+		if firstErr == nil || sj.CodeOf(firstErr) != sj.CodeIO {
+			t.Fatalf("LoadFile missing: %v, want CodeIO", firstErr)
+		}
+		_, secondErr := sj.LoadFile(missing)
+		if firstErr != secondErr {
+			t.Error("LoadFile returned distinct error values for the same failure")
 		}
 		if _, err := sj.LoadPaddedString(missing); err == nil || sj.CodeOf(err) != sj.CodeIO {
 			t.Errorf("LoadPaddedString missing: %v, want CodeIO", err)
