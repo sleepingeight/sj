@@ -23,7 +23,10 @@ type iterator struct {
 	scratch     []byte
 	viewScratch []byte
 	cache       [2]objectCursorSlot
-	objectPos   map[int]objectCursor
+	objectPos   *objectCursorTable
+	safeState   uint8
+	lastEndKey  uint32
+	lastEndPos  uint32
 }
 
 func (it *iterator) isDead() bool { return it.maxDepth&depthDead != 0 }
@@ -58,8 +61,11 @@ func (it *iterator) reset(b []byte, n int, idx []uint32, maxDepth uint32) {
 	it.cache[0].key = 0
 	it.cache[1].key = 0
 	if it.objectPos != nil {
-		clear(it.objectPos)
+		it.objectPos.reset()
 	}
+	it.safeState = 0
+	it.lastEndKey = 0
+	it.lastEndPos = 0
 }
 
 var skipDelta = func() (t [256]int8) {
@@ -94,21 +100,37 @@ func (v Value) skipValue(pos int) (int, error) {
 
 // skipContainer returns the index position just after the container at pos.
 func (it *iterator) skipContainer(pos int) (int, error) {
-	idx := it.idx
+	if it.lastEndKey != 0 && it.lastEndKey == uint32(pos+1) {
+		return int(it.lastEndPos), nil
+	}
 	count := it.idxLen
-	base := it.base
+	p := pos + 1
+	if it.safeState == 2 {
+		depth := 1
+		for p < count {
+			switch it.byteAt(p) {
+			case '{', '[':
+				depth++
+			case '}', ']':
+				depth--
+				if depth == 0 {
+					return p + 1, nil
+				}
+			}
+			p++
+		}
+		it.markDead()
+		return p, errAt(sjerr.CodeIncompleteArrayOrObject, int64(it.n))
+	}
 	maxDepth := int(it.maxDepth & depthMask)
 	depth := 1
-	p := pos + 1
 	for p < count {
-		off := int(idx[p] - base)
-		depth += int(skipDelta[it.b[off]])
+		depth += int(skipDelta[it.byteAt(p)])
 		p++
 		if depth > maxDepth {
 			if p < count {
-				off = int(idx[p] - base)
 				it.markDead()
-				return p, errAt(sjerr.CodeDepth, int64(off))
+				return p, errAt(sjerr.CodeDepth, int64(it.at(p)))
 			}
 			break
 		}
@@ -118,4 +140,51 @@ func (it *iterator) skipContainer(pos int) (int, error) {
 	}
 	it.markDead()
 	return p, errAt(sjerr.CodeIncompleteArrayOrObject, int64(it.n))
+}
+
+func (it *iterator) noteContainerEnd(start, end int) {
+	it.lastEndKey = uint32(start + 1)
+	it.lastEndPos = uint32(end)
+}
+
+var braceKind = func() (t [256]uint8) {
+	t['['] = 1
+	t['{'] = 3
+	t[']'] = 4
+	t['}'] = 6
+	return
+}()
+
+// checkContainersSafe verifies once per document that its containers are
+// balanced, type-matched, and within the depth limit.
+func (it *iterator) checkContainersSafe() {
+	if it.safeState == 2 {
+		return
+	}
+	it.safeState = 1
+	var stack uint64
+	depth := 0
+	maxDepth := int(it.maxDepth & depthMask)
+	for p := 0; p < it.idxLen; p++ {
+		k := braceKind[it.byteAt(p)]
+		if k == 0 {
+			continue
+		}
+		if k&1 != 0 {
+			depth++
+			if depth > maxDepth || depth > 64 {
+				return
+			}
+			stack = stack<<1 | uint64(k>>1&1)
+		} else {
+			if depth == 0 || uint64(k>>1&1) != stack&1 {
+				return
+			}
+			stack >>= 1
+			depth--
+		}
+	}
+	if depth == 0 {
+		it.safeState = 2
+	}
 }

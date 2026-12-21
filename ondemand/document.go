@@ -220,3 +220,9 @@ func (d *Document) FindField(key string) (Value, error) {
 func (d *Document) FindFieldUnordered(key string) (Value, error) {
 	return d.Root().FindFieldUnordered(key)
 }
+
+// CurrentDepth returns the nesting depth of the root value.
+func (d *Document) CurrentDepth() int { return d.Root().CurrentDepth() }
+
+// AtEnd reports whether the document is fully consumed without a fatal error.
+func (d *Document) AtEnd() bool { return d.Root().AtEnd() }

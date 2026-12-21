@@ -222,3 +222,52 @@ func (v Value) NumberType() (NumKind, error) {
 	}
 	return NumInt64, nil
 }
+
+// CurrentDepth returns the nesting depth of this value: the root has depth 1,
+// its container children depth 2, and so on. It returns 0 after fatal errors.
+func (v Value) CurrentDepth() int {
+	if v.it == nil || v.it.isDead() || v.start >= v.it.count() {
+		return 0
+	}
+	d := 1
+	inStr := false
+	for i := 0; i < v.start; i++ {
+		c := v.it.byteAt(i)
+		if c == '"' {
+			inStr = !inStr
+			continue
+		}
+		if inStr {
+			continue
+		}
+		switch c {
+		case '{', '[':
+			d++
+		case '}', ']':
+			d--
+		}
+	}
+	if d < 0 {
+		return 0
+	}
+	return d
+}
+
+// AtEnd reports whether a scalar or object cursor has been consumed to the end
+// of its value without a fatal error. Root arrays are not tracked by the
+// shared iterator cursor and report false, matching the old port.
+func (v Value) AtEnd() bool {
+	it := v.it
+	if it == nil || it.isDead() || v.start >= it.count() {
+		return false
+	}
+	if it.pos >= it.count() {
+		return true
+	}
+	cur, ok := it.lookupObjectCursor(v.start)
+	if !ok || cur.pendingValue {
+		return false
+	}
+	end, err := v.skipValue(v.start)
+	return err == nil && cur.pos >= end-1
+}

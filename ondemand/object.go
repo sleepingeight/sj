@@ -6,6 +6,7 @@ import (
 
 const (
 	objectCursorPending = 1 << 31
+	cursorKeyMask       = (1 << 30) - 1
 	cursorPosMask       = (1 << 30) - 1
 )
 
@@ -19,8 +20,182 @@ type objectCursorSlot struct {
 	pos uint32
 }
 
+type objectCursorEntry struct {
+	key uint32
+	pos uint32
+}
+
+// objectCursorTable stores spilled object cursors in sorted order. Monotonic
+// inserts append in O(1); out-of-order or out-of-range entries use a small
+// overflow map. Reuse truncates the slice in O(1). A direct-mapped lookup
+// cache accelerates repeated lookups once the table grows.
+type objectCursorTable struct {
+	entries  []objectCursorEntry
+	overflow map[int]objectCursor
+	lookup   []objectCursorEntry
+	maxStart int
+}
+
+const objectCursorLookupSize = 32
+
+func cursorLookupIndex(start int) int {
+	h := uint32(start) * 0x9E3779B1
+	h ^= h >> 16
+	return int(h) & (objectCursorLookupSize - 1)
+}
+
+func (t *objectCursorTable) cachePut(start int, key uint32, pos uint32) {
+	if t.lookup != nil {
+		t.lookup[cursorLookupIndex(start)] = objectCursorEntry{key: key, pos: pos}
+	}
+}
+
+func (t *objectCursorTable) reset() {
+	t.entries = t.entries[:0]
+	t.maxStart = -1
+	if t.lookup != nil {
+		clear(t.lookup)
+	}
+	if t.overflow != nil {
+		clear(t.overflow)
+	}
+}
+
+func (t *objectCursorTable) get(start int) (objectCursor, bool) {
+	if t.overflow != nil {
+		if cursor, ok := t.overflow[start]; ok {
+			return cursor, true
+		}
+	}
+	if start > t.maxStart {
+		return objectCursor{}, false
+	}
+	key := uint32(start + 1)
+	if lookup := t.lookup; lookup != nil {
+		e := lookup[cursorLookupIndex(start)]
+		if e.key&^uint32(objectCursorPending) == key {
+			return objectCursor{
+				pos:          int(e.pos),
+				pendingValue: e.key&objectCursorPending != 0,
+			}, true
+		}
+	}
+	entries := t.entries
+	lo, hi := 0, len(entries)
+	for lo < hi {
+		mid := int(uint(lo+hi) >> 1)
+		if entries[mid].key&^uint32(objectCursorPending) < key {
+			lo = mid + 1
+		} else {
+			hi = mid
+		}
+	}
+	if lo < len(entries) {
+		e := entries[lo]
+		if e.key&^uint32(objectCursorPending) == key {
+			t.cachePut(start, e.key, e.pos)
+			return objectCursor{
+				pos:          int(e.pos),
+				pendingValue: e.key&objectCursorPending != 0,
+			}, true
+		}
+	}
+	return objectCursor{}, false
+}
+
+func (t *objectCursorTable) removeEntry(base uint32) {
+	entries := t.entries
+	lo, hi := 0, len(entries)
+	for lo < hi {
+		mid := int(uint(lo+hi) >> 1)
+		if entries[mid].key&^uint32(objectCursorPending) < base {
+			lo = mid + 1
+		} else {
+			hi = mid
+		}
+	}
+	if lo < len(entries) && entries[lo].key&^uint32(objectCursorPending) == base {
+		copy(entries[lo:], entries[lo+1:])
+		t.entries = entries[:len(entries)-1]
+		if len(t.entries) == 0 {
+			t.maxStart = -1
+		} else {
+			t.maxStart = int(t.entries[len(t.entries)-1].key&^uint32(objectCursorPending)) - 1
+		}
+	}
+}
+
+func (t *objectCursorTable) set(start int, cursor objectCursor) {
+	if start < 0 || start >= cursorKeyMask ||
+		cursor.pos < 0 || cursor.pos > cursorPosMask {
+		if start >= 0 && start < cursorKeyMask {
+			base := uint32(start + 1)
+			t.removeEntry(base)
+			if t.lookup != nil {
+				e := t.lookup[cursorLookupIndex(start)]
+				if e.key&^uint32(objectCursorPending) == base {
+					t.lookup[cursorLookupIndex(start)] = objectCursorEntry{}
+				}
+			}
+		}
+		if t.overflow == nil {
+			t.overflow = make(map[int]objectCursor)
+		}
+		t.overflow[start] = cursor
+		return
+	}
+	if t.overflow != nil {
+		delete(t.overflow, start)
+	}
+	key := uint32(start + 1)
+	if cursor.pendingValue {
+		key |= objectCursorPending
+	}
+	entries := t.entries
+	if len(entries) == 0 || start > t.maxStart {
+		t.entries = append(t.entries, objectCursorEntry{key: key, pos: uint32(cursor.pos)})
+		t.maxStart = start
+		if t.lookup == nil && len(t.entries) >= 16 {
+			t.lookup = make([]objectCursorEntry, objectCursorLookupSize)
+		}
+		t.cachePut(start, key, uint32(cursor.pos))
+		return
+	}
+	base := key &^ uint32(objectCursorPending)
+	lo, hi := 0, len(entries)
+	for lo < hi {
+		mid := int(uint(lo+hi) >> 1)
+		if entries[mid].key&^uint32(objectCursorPending) < base {
+			lo = mid + 1
+		} else {
+			hi = mid
+		}
+	}
+	if lo < len(entries) && entries[lo].key&^uint32(objectCursorPending) == base {
+		entries[lo] = objectCursorEntry{key: key, pos: uint32(cursor.pos)}
+		t.cachePut(start, key, uint32(cursor.pos))
+		return
+	}
+	if t.overflow == nil {
+		t.overflow = make(map[int]objectCursor)
+	}
+	t.overflow[start] = cursor
+}
+
+func (it *iterator) invalidateInlineCursor(start int) {
+	if start < 0 || start >= cursorKeyMask {
+		return
+	}
+	base := uint32(start + 1)
+	for i := range it.cache {
+		if it.cache[i].key&^uint32(objectCursorPending) == base {
+			it.cache[i] = objectCursorSlot{}
+		}
+	}
+}
+
 func (it *iterator) lookupObjectCursor(start int) (objectCursor, bool) {
-	if start >= 0 && start < cursorPosMask {
+	if start >= 0 && start < cursorKeyMask {
 		base := uint32(start + 1)
 		for i := range it.cache {
 			entry := &it.cache[i]
@@ -33,20 +208,24 @@ func (it *iterator) lookupObjectCursor(start int) (objectCursor, bool) {
 		}
 	}
 	if it.objectPos != nil {
-		cursor, ok := it.objectPos[start]
-		return cursor, ok
+		return it.objectPos.get(start)
 	}
 	return objectCursor{}, false
 }
 
 func (it *iterator) storeMapCursor(start int, cursor objectCursor) {
 	if it.objectPos == nil {
-		it.objectPos = make(map[int]objectCursor)
+		it.objectPos = &objectCursorTable{maxStart: -1}
 	}
-	it.objectPos[start] = cursor
+	it.objectPos.set(start, cursor)
 }
 
 func (it *iterator) setObjectPosition(start int, cursor objectCursor) {
+	if start < 0 || start >= cursorKeyMask || cursor.pos < 0 || cursor.pos > cursorPosMask {
+		it.invalidateInlineCursor(start)
+		it.storeMapCursor(start, cursor)
+		return
+	}
 	base := uint32(start + 1)
 	key := base
 	if cursor.pendingValue {
@@ -59,8 +238,8 @@ func (it *iterator) setObjectPosition(start int, cursor objectCursor) {
 		}
 	}
 	if it.objectPos != nil {
-		if _, ok := it.objectPos[start]; ok {
-			it.objectPos[start] = cursor
+		if _, ok := it.objectPos.get(start); ok {
+			it.objectPos.set(start, cursor)
 			return
 		}
 	}
@@ -203,6 +382,12 @@ func equalBytes(b []byte, key string) bool {
 	return true
 }
 
+func (it *iterator) noteObjectEndIfAtBrace(start, pos int) {
+	if pos >= 0 && pos < it.idxLen && it.byteAt(pos) == '}' {
+		it.noteContainerEnd(start, pos+1)
+	}
+}
+
 // FindField searches forward from the current object cursor. Keys are compared
 // in their raw JSON form without unescaping.
 func (o Object) FindField(key string) (Value, error) {
@@ -230,6 +415,9 @@ func (o Object) FindField(key string) (Value, error) {
 		cursor = it.cursorAfterValue(pos)
 	}
 	it.setObjectPosition(o.v.start, cursor)
+	if !cursor.pendingValue {
+		it.noteObjectEndIfAtBrace(o.v.start, cursor.pos)
+	}
 	if !found {
 		return Value{}, staticError(sjerr.CodeNoSuchField)
 	}
@@ -279,6 +467,9 @@ func (o Object) FindFieldUnordered(key string) (Value, error) {
 		cursor = it.cursorAfterValue(pos)
 	}
 	it.setObjectPosition(o.v.start, cursor)
+	if !cursor.pendingValue {
+		it.noteObjectEndIfAtBrace(o.v.start, cursor.pos)
+	}
 	if !found {
 		return Value{}, staticError(sjerr.CodeNoSuchField)
 	}
@@ -318,11 +509,13 @@ func (o Object) Next() (Field, bool, error) {
 		c = it.b[off]
 		if c == '}' {
 			it.setObjectPosition(o.v.start, objectCursor{pos: p})
+			it.noteContainerEnd(o.v.start, p+1)
 			return Field{}, false, nil
 		}
 	}
 	if c == '}' {
 		it.setObjectPosition(o.v.start, objectCursor{pos: p})
+		it.noteContainerEnd(o.v.start, p+1)
 		return Field{}, false, nil
 	}
 	if c != '"' {

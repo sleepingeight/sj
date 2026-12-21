@@ -50,29 +50,36 @@ func (a *Array) Next() (Value, bool, error) {
 		return Value{}, false, err
 	}
 	it := a.v.it
-	p := a.pos
 	count := it.idxLen
+	p := a.pos
 	if p < 0 {
-		p = a.v.start + 1
+		start := -p
+		if it.lastEndKey != 0 && it.lastEndKey == uint32(start+1) {
+			p = int(it.lastEndPos)
+		} else {
+			end, err := it.skipContainer(start)
+			if err != nil {
+				a.pos = start
+				return Value{}, false, err
+			}
+			p = end
+		}
 	}
 	if p >= count {
 		return Value{}, false, errAt(sjerr.CodeIncompleteArrayOrObject, int64(it.n))
 	}
 	c := it.byteAt(p)
-	switch c {
-	case ',':
+	if c == ',' {
 		p++
 		if p >= count {
 			a.pos = p
 			return Value{}, false, errAt(sjerr.CodeIncompleteArrayOrObject, int64(it.n))
 		}
 		c = it.byteAt(p)
-		if c == ']' {
-			a.pos = p
-			return Value{}, false, nil
-		}
-	case ']':
+	}
+	if c == ']' {
 		a.pos = p
+		it.noteContainerEnd(a.v.start, p+1)
 		return Value{}, false, nil
 	}
 	if arrayScalarByte[c] {
@@ -87,7 +94,14 @@ func (a *Array) Next() (Value, bool, error) {
 		a.pos = p + 2
 		return Value{it: it, start: p}, true, nil
 	}
-	end, err := (Value{it: it, start: p}).skipValue(p)
+	if it.safeState == 0 {
+		it.checkContainersSafe()
+	}
+	if it.safeState == 2 {
+		a.pos = -p
+		return Value{it: it, start: p}, true, nil
+	}
+	end, err := it.skipContainer(p)
 	if err != nil {
 		a.pos = p
 		return Value{}, false, err
@@ -112,6 +126,7 @@ func (a Array) CountElements() (int, error) {
 		c := it.byteAt(p)
 		switch c {
 		case ']':
+			it.noteContainerEnd(a.v.start, p+1)
 			return n, nil
 		case ',':
 			p++
@@ -136,6 +151,7 @@ func (a Array) CountElements() (int, error) {
 			case ',':
 				p++
 			case ']':
+				it.noteContainerEnd(a.v.start, p+1)
 				return n, nil
 			}
 		}
