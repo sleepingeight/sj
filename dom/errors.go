@@ -22,6 +22,9 @@ func publicError(err error) error {
 		return nil
 	}
 	if e, ok := errors.AsType[*sjerr.Error](err); ok {
+		if e.Offset < 0 {
+			return staticError(e.Code)
+		}
 		return sj.ErrorAt(sj.Code(e.Code), e.Offset)
 	}
 	return err
