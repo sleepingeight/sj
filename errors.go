@@ -105,26 +105,26 @@ func (e *Error) Is(target error) bool {
 
 // Category sentinel errors can be matched with errors.Is.
 var (
-	ErrInvalidJSON      = &Error{Code: CodeTape}
-	ErrInvalidUTF8      = &Error{Code: CodeUTF8}
-	ErrTypeMismatch     = &Error{Code: CodeIncorrectType}
-	ErrOutOfBounds      = &Error{Code: CodeOutOfBounds}
-	ErrNoSuchField      = &Error{Code: CodeNoSuchField}
-	ErrDepth            = &Error{Code: CodeDepth}
-	ErrOutOfRange       = &Error{Code: CodeNumberOutOfRange}
-	ErrUnsupportedArch  = &Error{Code: CodeUnsupportedArch}
-	ErrInvalidPointer   = &Error{Code: CodeInvalidJSONPointer}
-	ErrTrailingContent  = &Error{Code: CodeTrailingContent}
-	ErrUnclosedString   = &Error{Code: CodeUnclosedString}
-	ErrUnescapedChars   = &Error{Code: CodeUnescapedChars}
-	ErrEmpty            = &Error{Code: CodeEmpty}
-	ErrUnknownField     = &Error{Code: CodeUnknownField}
-	ErrNumber           = &Error{Code: CodeNumber}
-	ErrString           = &Error{Code: CodeString}
-	ErrIncomplete       = &Error{Code: CodeIncompleteArrayOrObject}
-	ErrOutOfOrder       = &Error{Code: CodeOutOfOrderIteration}
-	ErrIndexOutOfBounds = &Error{Code: CodeIndexOutOfBounds}
-	ErrBigint           = &Error{Code: CodeBigint}
+	ErrInvalidJSON      = &Error{Code: CodeTape, Offset: -1}
+	ErrInvalidUTF8      = &Error{Code: CodeUTF8, Offset: -1}
+	ErrTypeMismatch     = &Error{Code: CodeIncorrectType, Offset: -1}
+	ErrOutOfBounds      = &Error{Code: CodeOutOfBounds, Offset: -1}
+	ErrNoSuchField      = &Error{Code: CodeNoSuchField, Offset: -1}
+	ErrDepth            = &Error{Code: CodeDepth, Offset: -1}
+	ErrOutOfRange       = &Error{Code: CodeNumberOutOfRange, Offset: -1}
+	ErrUnsupportedArch  = &Error{Code: CodeUnsupportedArch, Offset: -1}
+	ErrInvalidPointer   = &Error{Code: CodeInvalidJSONPointer, Offset: -1}
+	ErrTrailingContent  = &Error{Code: CodeTrailingContent, Offset: -1}
+	ErrUnclosedString   = &Error{Code: CodeUnclosedString, Offset: -1}
+	ErrUnescapedChars   = &Error{Code: CodeUnescapedChars, Offset: -1}
+	ErrEmpty            = &Error{Code: CodeEmpty, Offset: -1}
+	ErrUnknownField     = &Error{Code: CodeUnknownField, Offset: -1}
+	ErrNumber           = &Error{Code: CodeNumber, Offset: -1}
+	ErrString           = &Error{Code: CodeString, Offset: -1}
+	ErrIncomplete       = &Error{Code: CodeIncompleteArrayOrObject, Offset: -1}
+	ErrOutOfOrder       = &Error{Code: CodeOutOfOrderIteration, Offset: -1}
+	ErrIndexOutOfBounds = &Error{Code: CodeIndexOutOfBounds, Offset: -1}
+	ErrBigint           = &Error{Code: CodeBigint, Offset: -1}
 )
 
 func sentinelFor(c Code) error {

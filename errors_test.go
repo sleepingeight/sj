@@ -93,6 +93,41 @@ func TestErrorUnwrapTerminates(t *testing.T) {
 	}
 }
 
+// TestSentinelErrorsHaveUnknownOffset checks that category sentinels do not
+// claim a byte offset.
+func TestSentinelErrorsHaveUnknownOffset(t *testing.T) {
+	sentinels := []*sj.Error{
+		sj.ErrInvalidJSON,
+		sj.ErrInvalidUTF8,
+		sj.ErrTypeMismatch,
+		sj.ErrOutOfBounds,
+		sj.ErrNoSuchField,
+		sj.ErrDepth,
+		sj.ErrOutOfRange,
+		sj.ErrUnsupportedArch,
+		sj.ErrInvalidPointer,
+		sj.ErrTrailingContent,
+		sj.ErrUnclosedString,
+		sj.ErrUnescapedChars,
+		sj.ErrEmpty,
+		sj.ErrUnknownField,
+		sj.ErrNumber,
+		sj.ErrString,
+		sj.ErrIncomplete,
+		sj.ErrOutOfOrder,
+		sj.ErrIndexOutOfBounds,
+		sj.ErrBigint,
+	}
+	for _, sentinel := range sentinels {
+		if sentinel.Offset != -1 {
+			t.Errorf("sentinel %v offset = %d, want -1", sentinel.Code, sentinel.Offset)
+		}
+		if message := sentinel.Error(); strings.Contains(message, " at offset ") {
+			t.Errorf("sentinel %v message = %q, want no offset", sentinel.Code, message)
+		}
+	}
+}
+
 // TestIsFatalCodes checks which codes identify unrecoverable parser state.
 func TestIsFatalCodes(t *testing.T) {
 	tests := []struct {
