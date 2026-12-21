@@ -26,3 +26,20 @@ func publicError(err error) error {
 	}
 	return err
 }
+
+var staticErrors = func() [sjerr.CodeNumCodes]sj.Error {
+	var errs [sjerr.CodeNumCodes]sj.Error
+	for c := range int(sjerr.CodeNumCodes) {
+		errs[c] = sj.Error{Code: sj.Code(c), Offset: -1}
+	}
+	return errs
+}()
+
+// staticError returns a shared public error with the exact code and unknown
+// offset. Callers must not modify the returned error.
+func staticError(code sjerr.Code) *sj.Error {
+	if code >= 0 && code < sjerr.CodeNumCodes {
+		return &staticErrors[code]
+	}
+	return sj.ErrorAt(sj.Code(code), -1)
+}

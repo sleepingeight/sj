@@ -17,7 +17,7 @@ func TestDOMStoreSetStorage(t *testing.T) {
 		string(store.strs) != string(strs) {
 		t.Fatalf("stored slices = (%d, %d, %q)", len(store.tape), len(store.nums), store.strs)
 	}
-	if store.tapePtr != &tape[0] || store.numsPtr != &nums[0] {
+	if store.tapePtr != &tape[0] || store.numsPtr != &nums[0] || store.strsPtr != &strs[0] {
 		t.Fatal("storage did not cache backing pointers")
 	}
 	if got := loadTapeCell(&store, 1); got != tape[1] {
@@ -29,7 +29,7 @@ func TestDOMStoreSetStorage(t *testing.T) {
 
 	emptyBacking := make([]uint64, 0, 4)
 	store.setStorage(emptyBacking, nil, nil)
-	if store.tapePtr != nil || store.numsPtr != nil {
+	if store.tapePtr != nil || store.numsPtr != nil || store.strsPtr != nil {
 		t.Fatal("zero-length storage should have nil cached pointers")
 	}
 	store.setStorage(nil, nil, nil)
@@ -59,7 +59,7 @@ func TestDOMStoreSetStorageReuse(t *testing.T) {
 	if len(store.tape) != 2 || len(store.nums) != 1 || len(store.strs) != 3 {
 		t.Fatalf("reused lengths = (%d, %d, %d)", len(store.tape), len(store.nums), len(store.strs))
 	}
-	if store.tapePtr != &tape[0] || store.numsPtr != &nums[0] {
+	if store.tapePtr != &tape[0] || store.numsPtr != &nums[0] || store.strsPtr != &strs[0] {
 		t.Fatal("setStorageReuse changed backing pointers")
 	}
 	if loadTapeCell(&store, 1) != tape[1] || loadNumBits(&store, 0) != 7 {
@@ -69,13 +69,13 @@ func TestDOMStoreSetStorageReuse(t *testing.T) {
 	if !store.setStorageReuse(tape[:0], nums[:0], strs[:0]) {
 		t.Fatal("setStorageReuse rejected zero lengths with the same backing")
 	}
-	if store.tapePtr != nil || store.numsPtr != nil {
+	if store.tapePtr != nil || store.numsPtr != nil || store.strsPtr != nil {
 		t.Fatal("zero-length reuse should clear cached pointers")
 	}
 	if !store.setStorageReuse(tapeShort, numsShort, strsShort) {
 		t.Fatal("setStorageReuse rejected non-empty slices after zero-length reuse")
 	}
-	if store.tapePtr != &tape[0] || store.numsPtr != &nums[0] {
+	if store.tapePtr != &tape[0] || store.numsPtr != &nums[0] || store.strsPtr != &strs[0] {
 		t.Fatal("setStorageReuse did not restore cached pointers")
 	}
 

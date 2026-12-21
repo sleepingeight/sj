@@ -1,6 +1,9 @@
 package dom
 
-import "unsafe"
+import (
+	"encoding/binary"
+	"unsafe"
+)
 
 // domStore holds the storage of one parsed DOM document. Elements reference
 // it by pointer so storage lookups stay independent of the owning parser.
@@ -10,6 +13,7 @@ type domStore struct {
 	strs    []byte
 	tapePtr *uint64
 	numsPtr *uint64
+	strsPtr *byte
 }
 
 func (d *domStore) setStorage(tape []uint64, nums []uint64, strs []byte) {
@@ -23,6 +27,11 @@ func (d *domStore) setStorage(tape []uint64, nums []uint64, strs []byte) {
 		d.numsPtr = &nums[0]
 	} else {
 		d.numsPtr = nil
+	}
+	if len(strs) != 0 {
+		d.strsPtr = &strs[0]
+	} else {
+		d.strsPtr = nil
 	}
 }
 
@@ -48,6 +57,11 @@ func (d *domStore) setStorageReuse(tape []uint64, nums []uint64, strs []byte) bo
 	} else {
 		d.numsPtr = nil
 	}
+	if len(strs) != 0 {
+		d.strsPtr = &d.strs[0]
+	} else {
+		d.strsPtr = nil
+	}
 	return true
 }
 
@@ -61,4 +75,19 @@ func loadTapeCell(doc *domStore, pos int) uint64 {
 // a number element tag, so idx lies inside doc.nums.
 func loadNumBits(doc *domStore, idx uint64) uint64 {
 	return *(*uint64)(unsafe.Add(unsafe.Pointer(doc.numsPtr), uintptr(idx)*8))
+}
+
+// loadStringBytes returns the decoded bytes of the string arena entry at off.
+// The caller must hold a valid string payload. The slice borrows the arena.
+func loadStringBytes(doc *domStore, off int) []byte {
+	base := unsafe.Pointer(doc.strsPtr)
+	lengthBytes := unsafe.Slice((*byte)(unsafe.Add(base, uintptr(off))), 4)
+	l := int(binary.LittleEndian.Uint32(lengthBytes))
+	return unsafe.Slice((*byte)(unsafe.Add(base, uintptr(off+4))), l)
+}
+
+func loadStringLength(doc *domStore, off int) int {
+	base := unsafe.Pointer(doc.strsPtr)
+	lengthBytes := unsafe.Slice((*byte)(unsafe.Add(base, uintptr(off))), 4)
+	return int(binary.LittleEndian.Uint32(lengthBytes))
 }
