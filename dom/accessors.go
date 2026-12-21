@@ -298,6 +298,9 @@ func (e Element) containerChild(i int) (Element, bool) {
 // Len returns the element count of an array or member count of an object,
 // saturated at 0xFFFFFF. It returns zero for scalars.
 func (e Element) Len() int {
+	if e.doc == nil {
+		return 0
+	}
 	cell := e.cell()
 	tag := uint8(cell >> tapeTagShift)
 	if tag == tagArrayStart || tag == tagObjectStart {
