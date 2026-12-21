@@ -3,7 +3,10 @@
 // returning them, so public sentinel matching applies at API boundaries.
 package sjerr
 
-import "fmt"
+import (
+	"errors"
+	"fmt"
+)
 
 // Code identifies an error condition reported by the parser.
 type Code int
@@ -212,3 +215,19 @@ var _fixedErrors = func() [CodeNumCodes]Error {
 	}
 	return errs
 }()
+
+// CodeOf returns the code carried by err. It returns CodeOK when err is nil,
+// CodeUnexpected when err does not contain an *Error, and otherwise the code
+// from the first *Error in err's error tree.
+func CodeOf(err error) Code {
+	if err == nil {
+		return CodeOK
+	}
+	if e, ok := err.(*Error); ok {
+		return e.Code
+	}
+	if e, ok := errors.AsType[*Error](err); ok {
+		return e.Code
+	}
+	return CodeUnexpected
+}

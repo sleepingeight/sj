@@ -1,6 +1,8 @@
 package sjerr_test
 
 import (
+	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -105,5 +107,27 @@ func TestCodeMessagesAndFatality(t *testing.T) {
 	}
 	if sjerr.CodeUTF8.IsFatal() {
 		t.Error("CodeUTF8.IsFatal() = true, want false")
+	}
+}
+
+func TestCodeOf(t *testing.T) {
+	err := sjerr.At(sjerr.CodeTape, 7)
+	wrapped := fmt.Errorf("outer: %w", err)
+	tests := []struct {
+		name string
+		err  error
+		want sjerr.Code
+	}{
+		{name: "nil", err: nil, want: sjerr.CodeOK},
+		{name: "direct", err: err, want: sjerr.CodeTape},
+		{name: "wrapped", err: wrapped, want: sjerr.CodeTape},
+		{name: "plain", err: errors.New("unknown"), want: sjerr.CodeUnexpected},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := sjerr.CodeOf(tt.err); got != tt.want {
+				t.Fatalf("CodeOf(%v) = %v, want %v", tt.err, got, tt.want)
+			}
+		})
 	}
 }
