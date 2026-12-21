@@ -313,8 +313,7 @@ func TestTryParseLoneScalarTable(t *testing.T) {
 		{name: "non-ascii suffix", input: "trueé", wantOK: false},
 		{name: "underscore suffix", input: "true_", wantOK: true,
 			wantErr: sj.CodeTAtom, wantOffset: 0},
-		{name: "quote suffix", input: `true"x"`, wantOK: true,
-			wantErr: sj.CodeTAtom, wantOffset: 0},
+		{name: "quote suffix", input: `true"x"`, wantOK: false},
 		{name: "high byte number", input: "1\xff", wantOK: false},
 		{name: "max scalar length", input: strings.Repeat(" ", 60) + "1234", wantOK: true,
 			wantTyp: TypeNumber, wantTape: []uint64{tapeCell(tagInt, 0)}, wantNum: 1234},
@@ -356,7 +355,7 @@ func TestTryParseLoneScalarTable(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var p Parser
-			p.numberAsString = tt.asString
+			p.NumberAsString = tt.asString
 			el, ok, err := p.tryParseLoneScalar([]byte(tt.input), len(tt.input))
 			if ok != tt.wantOK {
 				t.Fatalf("ok = %v, want %v", ok, tt.wantOK)
@@ -507,7 +506,7 @@ func TestTryParseTinyDOMIncompleteAndFallback(t *testing.T) {
 	}
 
 	var p Parser
-	p.maxDepth = 2
+	p.MaxDepth = 2
 	if el, err := parseTinyForTest(t, &p, `[[1]]`); err != nil || el.Type() != TypeArray {
 		t.Fatalf("tryParseTinyDOM at max depth = (%v, %v)", el, err)
 	}
@@ -782,7 +781,7 @@ func TestParserHelperPathAllocations(t *testing.T) {
 		{
 			name: "bigint scalar",
 			setup: func(p *Parser) {
-				p.numberAsString = true
+				p.NumberAsString = true
 				if _, ok, err := p.tryParseLoneScalar(
 					[]byte("18446744073709551616"),
 					20,

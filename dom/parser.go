@@ -10,22 +10,30 @@ import (
 
 const (
 	defaultMaxDepth         = 1024
+	minDOMCapacity          = 32
 	loneScalarMaxLen        = 64
 	swarHighs        uint64 = 0x8080808080808080
 )
 
 // Parser parses JSON into a DOM tape. It owns reusable scratch storage and
-// is not safe for concurrent use. The zero value is ready to use. A parse
-// attempt invalidates elements from earlier parses, and a failed parse leaves
-// the parser document empty.
+// is not safe for concurrent use. The zero value is ready to use. Parsing or a
+// malformed-input failure invalidates elements from earlier parses. Capacity,
+// padding, and file I/O failures return before parsing and preserve the
+// previous document. Allocate with a positive capacity discards the current
+// document.
 type Parser struct {
-	indexes        []uint32
-	doc            domStore
+	indexes     []uint32
+	doc         domStore
+	fileBuf     []byte
+	capacity    int
+	maxCapacity int
+	// MaxDepth limits nesting depth. A nonpositive value selects the default.
+	MaxDepth int
+	// NumberAsString preserves out-of-range integers as big-integer tokens.
+	NumberAsString bool
 	spareTape      []uint64
 	spareNums      []uint64
 	spareStrs      []byte
-	maxDepth       int
-	numberAsString bool
 }
 
 func (p *Parser) invalidateDoc() {
@@ -33,8 +41,8 @@ func (p *Parser) invalidateDoc() {
 }
 
 func (p *Parser) maxNestingDepth() int {
-	if p.maxDepth > 0 {
-		return p.maxDepth
+	if p.MaxDepth > 0 {
+		return p.MaxDepth
 	}
 	return defaultMaxDepth
 }
@@ -63,7 +71,7 @@ func isTinyScalarBodyByte(c byte) bool {
 		return false
 	}
 	switch c {
-	case ' ', '\t', '\n', '\r', '[', ']', '{', '}', ',', ':':
+	case ' ', '\t', '\n', '\r', '[', ']', '{', '}', ',', ':', '"', '\\':
 		return false
 	}
 	return true
@@ -162,7 +170,7 @@ func (p *Parser) tryParseLoneScalar(b []byte, n int) (Element, bool, error) {
 			if e, ok := err.(*sjerr.Error); ok {
 				code, offset = e.Code, e.Offset
 			}
-			if p.numberAsString && code == sjerr.CodeBigint {
+			if p.NumberAsString && code == sjerr.CodeBigint {
 				p.indexes = append(p.indexes[:0], uint32(start), uint32(n), uint32(n))
 				digits := b[start:numEnd]
 				strs := p.doc.strs[:0]

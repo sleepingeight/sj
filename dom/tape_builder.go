@@ -53,13 +53,9 @@ func containsBackslash(b []byte) bool {
 		return false
 	}
 	if n < 16 {
-		if cap(b) >= 8 {
+		if n >= 8 && cap(b) >= 8 {
 			w := binary.LittleEndian.Uint64(b[:8])
-			mask := ^uint64(0)
-			if n < 8 {
-				mask = (uint64(1) << (8 * uint(n))) - 1
-			}
-			if stage1.EqMaskBytes(w, '\\')&mask != 0 {
+			if stage1.EqMaskBytes(w, '\\') != 0 {
 				return true
 			}
 			if n <= 8 {
