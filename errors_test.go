@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -55,7 +56,7 @@ func TestCodeOf(t *testing.T) {
 
 func TestErrorUnwrapTerminates(t *testing.T) {
 	for code := range sj.CodeNumCodes {
-		t.Run(fmt.Sprint(int(code)), func(t *testing.T) {
+		t.Run(strconv.Itoa(int(code)), func(t *testing.T) {
 			original := &sj.Error{Code: code, Offset: 7}
 			var current error = original
 			for depth := 0; current != nil; depth++ {

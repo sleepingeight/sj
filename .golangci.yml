@@ -7,11 +7,13 @@ linters:
   default: none
   enable:
     - errcheck
+    - gocritic
     - govet
     - ineffassign
     - lll
     - misspell
     - modernize
+    - perfsprint
     - revive
     - staticcheck
     - unused
