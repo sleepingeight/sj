@@ -15,6 +15,12 @@ func referenceParseDOMStore(input []byte, numberAsString bool) (domStore, error)
 	b, n := removeUTF8BOM(input, len(input))
 	idx, err := stage1.ScanIndexes(b, n, nil)
 	if err != nil {
+		// C++ trims a partial trailing rune and reports UTF8_ERROR ahead of
+		// UNCLOSED_STRING.
+		if sjerr.CodeOf(err) == sjerr.CodeUnclosedString &&
+			!sjutf8.ValidPrefixWithIncompleteTail(b, n) {
+			return domStore{}, staticError(sjerr.CodeUTF8)
+		}
 		return domStore{}, publicError(err)
 	}
 	if len(idx) <= 2 {
@@ -31,7 +37,7 @@ func referenceParseDOMStore(input []byte, numberAsString bool) (domStore, error)
 		return domStore{}, err
 	}
 	if bd.pos < len(idx)-2 {
-		return domStore{}, errAt(sjerr.CodeTrailingContent, int64(idx[bd.pos]))
+		return domStore{}, errAt(sjerr.CodeTape, int64(idx[bd.pos]))
 	}
 	var store domStore
 	store.setStorage(bd.tape, bd.nums, bd.strs)

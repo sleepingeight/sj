@@ -483,8 +483,8 @@ func TestTryParseTinyDOMIncompleteAndFallback(t *testing.T) {
 			if !ok || err == nil {
 				t.Fatalf("tryParseTinyDOM = (%v, %v, %v), want handled error", el, ok, err)
 			}
-			if sj.CodeOf(err) != sj.CodeIncompleteArrayOrObject {
-				t.Fatalf("error = %v, want incomplete array or object", err)
+			if sj.CodeOf(err) != sj.CodeTape {
+				t.Fatalf("error = %v, want tape", err)
 			}
 			e, as := errors.AsType[*sj.Error](err)
 			if !as || e.Offset != tt.offset {

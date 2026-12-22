@@ -256,9 +256,9 @@ func TestODDeferredChildNotConsumedAndAtEnd(t *testing.T) {
 	if _, ok, err := array.Next(); err != nil || ok {
 		t.Fatalf("array end ok=%v err=%v", ok, err)
 	}
-	// Old port parity: AtEnd tracks objects/scalars, not root arrays.
-	if doc.AtEnd() {
-		t.Fatal("root array AtEnd = true, want documented false parity")
+	// The shared cursor stopped on the sentinel: the root array is at end.
+	if !doc.AtEnd() {
+		t.Fatal("consumed root array AtEnd = false")
 	}
 
 	doc, _ = parseODForTest(t, `{"a":1}`, 0)

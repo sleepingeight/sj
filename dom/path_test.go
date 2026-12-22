@@ -251,10 +251,10 @@ func TestDOMAtPathVariants(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := arrayVal.AtPath("$['0']"); !builderErrorIs(err, sj.CodeIncorrectType, -1) {
-		t.Fatalf("array quoted index error = %v", err)
+	if got, err := arrayVal.AtPath("$['0']"); err != nil || got.MustInt64() != 10 {
+		t.Fatalf("array quoted index = %v, %v", got, err)
 	}
-	if _, err := root.AtPath("$.arr.-"); !builderErrorIs(err, sj.CodeIncorrectType, -1) {
+	if _, err := root.AtPath("$.arr.-"); !builderErrorIs(err, sj.CodeIndexOutOfBounds, -1) {
 		t.Fatalf("dot-number dash error = %v", err)
 	}
 	longPath := "$" + strings.Repeat(".a", 10)

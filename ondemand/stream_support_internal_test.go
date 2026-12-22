@@ -472,11 +472,19 @@ func TestLazyStreamInvalidUTF8AndFallback(t *testing.T) {
 	}
 	var p Parser
 	stream := p.IterateMany(input)
+	doc, err := stream.Next()
+	if err != nil {
+		t.Fatalf("first doc error=%v, want success", err)
+	}
+	if _, err := doc.String(); sj.CodeOf(err) != sj.CodeUTF8 {
+		t.Fatalf("first doc access error=%v, want UTF8", err)
+	}
+	// The failed document's error ends the stream, reported once.
 	if _, err := stream.Next(); sj.CodeOf(err) != sj.CodeUTF8 {
-		t.Fatalf("first doc error=%v, want UTF8", err)
+		t.Fatalf("after UTF8 error=%v, want UTF8", err)
 	}
 	if _, err := stream.Next(); !errors.Is(err, io.EOF) {
-		t.Fatalf("after UTF8 error=%v, want EOF", err)
+		t.Fatalf("after error report=%v, want EOF", err)
 	}
 
 	// A large scalar stream uses the fallback splitter after the lazy check
@@ -751,11 +759,11 @@ func TestStreamReusedAllocations(t *testing.T) {
 		allocs float64
 	}{
 		{"indexed containers", WhitespaceDelimited, containerInput, 2},
-		{"fallback scalars", WhitespaceDelimited, scalarInput, 4},
-		{"comma", CommaDelimited, commaInput, 4},
-		{"newline", NewlineDelimited, newlineInput, 4},
-		{"sequence", JSONSequence, sequenceInput, 4},
-		{"lazy whitespace", WhitespaceDelimited, lazyInput, 4},
+		{"fallback scalars", WhitespaceDelimited, scalarInput, 3},
+		{"comma", CommaDelimited, commaInput, 3},
+		{"newline", NewlineDelimited, newlineInput, 2},
+		{"sequence", JSONSequence, sequenceInput, 3},
+		{"lazy whitespace", WhitespaceDelimited, lazyInput, 3},
 		{"empty", WhitespaceDelimited, nil, 1},
 	}
 	for _, tt := range tests {

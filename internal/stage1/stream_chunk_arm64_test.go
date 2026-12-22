@@ -52,6 +52,7 @@ func TestScanStreamChunkPrefixFailureInvariants(t *testing.T) {
 	}
 
 	prefixControl := bytes.Repeat([]byte(" "), 120)
+	prefixControl[4] = '"'
 	prefixControl[5] = 0x01
 	checkFailure("prefix control", streamChunkPointerMod(prefixControl, modulo),
 		make([]uint64, 2))
@@ -69,6 +70,7 @@ func TestScanStreamChunkPrefixFailureInvariants(t *testing.T) {
 
 	firstBlockControl := bytes.Repeat([]byte(" "), 120)
 	copy(firstBlockControl, `{"a":`)
+	firstBlockControl[59] = '"'
 	firstBlockControl[60] = 0x01
 	checkFailure("first aligned block control",
 		streamChunkPointerMod(firstBlockControl, modulo), make([]uint64, 2))
@@ -76,6 +78,7 @@ func TestScanStreamChunkPrefixFailureInvariants(t *testing.T) {
 	secondBlockControl := bytes.Repeat([]byte(" "), 184)
 	copy(secondBlockControl, `{"a":`)
 	copy(secondBlockControl[prefix:], `{"ok":1}`)
+	secondBlockControl[prefix+64+4] = '"'
 	secondBlockControl[prefix+64+5] = 0x01
 	b = streamChunkPointerMod(secondBlockControl, modulo)
 	braces := make([]uint64, 4)

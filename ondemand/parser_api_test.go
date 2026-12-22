@@ -105,20 +105,20 @@ func TestParserEntryPointErrorsAndTrailing(t *testing.T) {
 			if sj.CodeOf(err) != sj.CodeIncorrectType {
 				t.Errorf("%q IsNull error=%v, want incorrect type", bad, err)
 			}
-		case "truex":
+		case "truex", "false_":
 			_, err = doc.Bool()
-			if sj.CodeOf(err) != sj.CodeTAtom {
-				t.Errorf("%q Bool error=%v, want t-atom", bad, err)
+			if sj.CodeOf(err) != sj.CodeIncorrectType {
+				t.Errorf("%q Bool error=%v, want incorrect type", bad, err)
 			}
-		case "false_":
-			_, err = doc.Bool()
-			if sj.CodeOf(err) != sj.CodeFAtom {
-				t.Errorf("%q Bool error=%v, want f-atom", bad, err)
-			}
-		default:
+		case "01":
 			_, err = doc.Int64()
 			if sj.CodeOf(err) != sj.CodeNumber {
 				t.Errorf("%q Int64 error=%v, want number", bad, err)
+			}
+		default: // "1."
+			_, err = doc.Int64()
+			if sj.CodeOf(err) != sj.CodeIncorrectType {
+				t.Errorf("%q Int64 error=%v, want incorrect type", bad, err)
 			}
 		}
 	}
@@ -727,11 +727,10 @@ func TestIterateManyBasicAndTrailingCommas(t *testing.T) {
 func TestIterateManyStopsAfterDocumentError(t *testing.T) {
 	var p ondemand.Parser
 	stream := p.IterateMany([]byte("{\"ok\":1} {\"bad\":\"a\x01b\"} {\"later\":2}"))
-	if _, err := stream.Next(); err != nil {
-		t.Fatal(err)
-	}
+	// Stage 1 validates the whole batch and reports unescaped characters
+	// before delivering any document, as C++ does.
 	if _, err := stream.Next(); sj.CodeOf(err) != sj.CodeUnescapedChars {
-		t.Fatalf("malformed middle document error=%v, want unescaped chars", err)
+		t.Fatalf("malformed batch error=%v, want unescaped chars", err)
 	}
 	for range 2 {
 		if _, err := stream.Next(); !errors.Is(err, io.EOF) {

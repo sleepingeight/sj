@@ -142,19 +142,18 @@ func TestOnDemandPointerEdges(t *testing.T) {
 			t.Fatalf("%s AtPointer=%d", tc.name, n)
 		}
 	}
-	got, err := objVal.AtPointer("")
+	if _, err := objVal.AtPointer(""); sj.CodeOf(err) != sj.CodeInvalidJSONPointer {
+		t.Fatalf("empty object pointer error=%v", err)
+	}
+	if _, err := arr.AtPointer(""); sj.CodeOf(err) != sj.CodeInvalidJSONPointer {
+		t.Fatalf("empty array pointer error=%v", err)
+	}
+	got, err := objVal.Value().AtPointer("")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if typ, err := got.Type(); err != nil || typ != ondemand.TypeObject {
-		t.Fatalf("empty object pointer type=%v, %v", typ, err)
-	}
-	got, err = arr.AtPointer("")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if typ, err := got.Type(); err != nil || typ != ondemand.TypeArray {
-		t.Fatalf("empty array pointer type=%v, %v", typ, err)
+		t.Fatalf("empty value pointer type=%v, %v", typ, err)
 	}
 }
 

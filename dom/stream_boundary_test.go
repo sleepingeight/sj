@@ -50,10 +50,13 @@ func streamBoundaryStartsCopy(starts []int) []int {
 	return out
 }
 
+// streamBoundaryReferenceParts is the C++ document_stream batch splitter:
+// the public stream must agree with it, not with the older whole-input
+// approximation that the explicit tables below still cover.
 func streamBoundaryReferenceParts(input []byte) ([]string, []int, int) {
-	documents, starts := splitWhitespaceDocuments(input, nil)
-	documents, starts, truncated, _ := truncateWhitespaceTail(input, documents, starts, nil)
-	return streamBoundaryDocsToStrings(documents), streamBoundaryStartsCopy(starts), truncated
+	parts := splitBatchParts(input, WhitespaceDelimited, 0)
+	return streamBoundaryDocsToStrings(parts.Documents),
+		streamBoundaryStartsCopy(parts.Starts), parts.TruncatedBytes
 }
 
 func streamBoundaryAssertParts(
@@ -174,8 +177,7 @@ func streamBoundaryAssertPublic(
 
 func streamBoundaryAssertMatchesReference(t *testing.T, name string, input []byte) {
 	t.Helper()
-	refDocs, refStarts, refTruncated := streamBoundaryReferenceParts(input)
-	streamBoundaryAssertParts(t, name, input, refDocs, refStarts, refTruncated)
+	refDocs, _, refTruncated := streamBoundaryReferenceParts(input)
 	streamBoundaryAssertPublic(t, name, input, refDocs, refTruncated)
 }
 
@@ -627,7 +629,7 @@ func TestStreamBoundaryScratchReuse(t *testing.T) {
 	for i, in := range inputs {
 		input := []byte(in)
 		refDocs, refStarts, refTruncated := streamBoundaryReferenceParts(input)
-		got := splitStreamPartsReuse(input, WhitespaceDelimited, scratch, starts)
+		got := splitBatchPartsReuse(input, WhitespaceDelimited, starts, scratch)
 		scratch, starts = got.Indexes, got.Starts
 		if gotDocs := streamBoundaryDocsToStrings(
 			got.Documents,

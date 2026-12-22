@@ -44,8 +44,8 @@ func TestCheckBraces(t *testing.T) {
 	if stage1.CheckBraces(b, masks, 0, 2) {
 		t.Fatal("zero blocks returned true")
 	}
-	if stage1.CheckBraces(b[:63], masks, 1, 2) {
-		t.Fatal("short input returned true")
+	if !stage1.CheckBraces(b[:63], masks, 1, 2) {
+		t.Fatal("balanced short input returned false")
 	}
 	if stage1.CheckBraces(b, masks[:1], 1, 2) {
 		t.Fatal("short brace slice returned true")

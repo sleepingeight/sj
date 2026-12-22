@@ -34,18 +34,16 @@ func scanIndexesReference(b []byte, n int) ([]uint32, error) {
 			prevScalar = false
 			continue
 		}
-		switch {
-		case c == '"':
+		switch c {
+		case '"':
 			idx = append(idx, uint32(off))
 			inString = true
 			prevScalar = false
-		case c == ' ' || c == '\t' || c == '\n' || c == '\r':
+		case ' ', '\t', '\n', '\r':
 			prevScalar = false
-		case c == '[' || c == ']' || c == '{' || c == '}' || c == ',' || c == ':':
+		case '[', ']', '{', '}', ',', ':':
 			idx = append(idx, uint32(off))
 			prevScalar = false
-		case c < 0x20:
-			return idx, &sjerr.Error{Code: sjerr.CodeTape, Offset: int64(off)}
 		default:
 			if !prevScalar {
 				idx = append(idx, uint32(off))
@@ -151,18 +149,16 @@ func TestScanIndexesErrors(t *testing.T) {
 			wantOffset:  3,
 		},
 		{
-			name:        "control outside string",
+			name:        "control outside string is a scalar",
 			input:       []byte("[1,\x01]"),
-			wantIndexes: []uint32{0, 1, 2},
-			wantCode:    sj.CodeTape,
-			wantOffset:  3,
+			wantIndexes: []uint32{0, 1, 2, 3, 4, 5, 5},
+			wantCode:    sj.CodeOK,
 		},
 		{
-			name:        "outside-string backslash keeps partial indexes before control",
+			name:        "outside-string backslash and control are scalar bytes",
 			input:       partialFallback,
-			wantIndexes: []uint32{0, 1},
-			wantCode:    sj.CodeTape,
-			wantOffset:  2,
+			wantIndexes: []uint32{0, 1, 2, 65, 65},
+			wantCode:    sj.CodeOK,
 		},
 	}
 	for _, tt := range tests {
@@ -173,6 +169,12 @@ func TestScanIndexesErrors(t *testing.T) {
 			}
 			if sj.CodeOf(err) != tt.wantCode {
 				t.Fatalf("error = %v, want code %v", err, tt.wantCode)
+			}
+			if tt.wantCode == sj.CodeOK {
+				if err != nil {
+					t.Fatalf("error = %v, want nil", err)
+				}
+				return
 			}
 			typed, ok := errors.AsType[*sjerr.Error](err)
 			if !ok {
@@ -412,7 +414,7 @@ func TestScanIndexesWithBackslash(t *testing.T) {
 		{name: "control before backslash", input: []byte{'"', 0x01, '\\', '"'},
 			wantSaw: false, wantCode: sj.CodeUnescapedChars, wantOffset: 1},
 		{name: "backslash before control", input: []byte{'[', '1', ',', '\\', ' ', 0x01, ']'},
-			wantSaw: true, wantCode: sj.CodeTape, wantOffset: 5},
+			wantSaw: true, wantCode: sj.CodeOK},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

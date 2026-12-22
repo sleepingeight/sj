@@ -12,6 +12,7 @@ import (
 	"unsafe"
 
 	"github.com/sleepingeight/sj"
+	"github.com/sleepingeight/sj/internal/simd"
 	"github.com/sleepingeight/sj/internal/stage1"
 )
 
@@ -44,7 +45,12 @@ func streamChunkReference(b []byte) ([]uint32, []uint64, bool) {
 
 func expectedStreamChunkPrefix(b []byte) int {
 	n := len(b)
-	if n == 0 || runtime.GOARCH != "arm64" {
+	if n == 0 {
+		return 0
+	}
+	aligned := runtime.GOARCH == "arm64" ||
+		(runtime.GOARCH == "amd64" && simd.CurrentX86Tier() != simd.X86TierFallback)
+	if !aligned {
 		return 0
 	}
 	prefix := min(int((64-(uintptr(unsafe.Pointer(&b[0]))&63))&63), n)
@@ -370,6 +376,7 @@ func TestScanStreamChunkFailureInvariants(t *testing.T) {
 	rawInput := append(
 		slices.Clone(block0),
 		bytes.Repeat([]byte(" "), stage1.StreamChunkBlockSize)...)
+	rawInput[stage1.StreamChunkBlockSize+5] = '"'
 	rawInput[stage1.StreamChunkBlockSize+10] = 0x01
 	input := alignedStreamChunkBytes(rawInput)
 
@@ -403,6 +410,7 @@ func TestScanStreamChunkFailureInvariants(t *testing.T) {
 	}
 
 	firstBlockControl := bytes.Repeat([]byte(" "), stage1.StreamChunkBlockSize)
+	firstBlockControl[9] = '"'
 	firstBlockControl[10] = 0x01
 	firstBlockControl = alignedStreamChunkBytes(firstBlockControl)
 	failureBraces := []uint64{0xeeee, 0xffff, 0x1111, 0x2222}
@@ -509,6 +517,7 @@ func TestScanStreamChunkAllocations(t *testing.T) {
 	}
 
 	failureRaw := bytes.Repeat([]byte(" "), stage1.StreamChunkBlockSize)
+	failureRaw[0] = '"'
 	failureRaw[12] = 0x01
 	failureInput := alignedStreamChunkBytes(failureRaw)
 	failureBraces := make([]uint64, 2)

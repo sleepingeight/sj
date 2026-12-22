@@ -122,14 +122,17 @@ func TestOnDemandMalformedPartialTraversal(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, want := range []int64{1, 2} {
-			value, ok, err := array.Next()
-			if err != nil || !ok {
-				t.Fatalf("Next ok=%v err=%v", ok, err)
-			}
-			if got, err := value.Int64(); err != nil || got != want {
-				t.Fatalf("element=%d, %v; want %d", got, err, want)
-			}
+		value, ok, err := array.Next()
+		if err != nil || !ok {
+			t.Fatalf("Next ok=%v err=%v", ok, err)
+		}
+		if got, err := value.Int64(); err != nil || got != 1 {
+			t.Fatalf("element=%d, %v; want 1", got, err)
+		}
+		// A missing comma is a structural error: C++ reports it before the
+		// second element.
+		if _, ok, err := array.Next(); ok || sj.CodeOf(err) != sj.CodeTape {
+			t.Fatalf("Next ok=%v err=%v, want tape", ok, err)
 		}
 		if err := doc.Validate(); sj.CodeOf(err) != sj.CodeTape {
 			t.Fatalf("Validate error=%v, want tape", err)
@@ -149,15 +152,8 @@ func TestOnDemandMalformedPartialTraversal(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, want := range []int64{1, 2} {
-			value, ok, err := array.Next()
-			if err != nil || !ok {
-				t.Fatalf("Next ok=%v err=%v", ok, err)
-			}
-			if got, err := value.Int64(); err != nil || got != want {
-				t.Fatalf("element=%d, %v; want %d", got, err, want)
-			}
-		}
+		// The document is cut inside the array: C++ reports it before any
+		// element.
 		if _, ok, err := array.Next(); ok || sj.CodeOf(err) != sj.CodeIncompleteArrayOrObject {
 			t.Fatalf("truncated Next ok=%v err=%v, want incomplete", ok, err)
 		}

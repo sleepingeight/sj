@@ -86,8 +86,8 @@ func TestOnDemandRawJSONAndMarshal(t *testing.T) {
 	if raw, err := root.RawJSON(); err != nil || string(raw) != input {
 		t.Fatalf("Root.RawJSON=%q, %v", raw, err)
 	}
-	if raw, err := root.Raw(); err != nil || string(raw) != input {
-		t.Fatalf("Root.Raw=%q, %v", raw, err)
+	if _, err := root.Raw(); sj.CodeOf(err) != sj.CodeIncorrectType {
+		t.Fatalf("Root.Raw error=%v, want incorrect type", err)
 	}
 
 	objRaw, err := doc.Root().Object()
@@ -125,8 +125,12 @@ func TestOnDemandRawJSONAndMarshal(t *testing.T) {
 			t.Fatalf("RawJSON(%q)=%q, %v; want %q", tc.key, got, err, tc.raw)
 		}
 		rawString, err := v.Raw()
-		if err != nil || string(rawString) != tc.raw {
-			t.Fatalf("Raw(%q)=%q, %v; want %q", tc.key, rawString, err, tc.raw)
+		if tc.key == "s" {
+			if err != nil || string(rawString) != tc.raw {
+				t.Fatalf("Raw(%q)=%q, %v; want %q", tc.key, rawString, err, tc.raw)
+			}
+		} else if sj.CodeOf(err) != sj.CodeIncorrectType {
+			t.Fatalf("Raw(%q) error=%v, want incorrect type", tc.key, err)
 		}
 	}
 
@@ -334,7 +338,7 @@ func TestRawJSONAllocations(t *testing.T) {
 			_odRawBytesSink, _odRawErrSink = root.RawJSON()
 		}},
 		{"Value.Raw", func() {
-			_odRawStringSink, _odRawErrSink = root.Raw()
+			_odRawStringSink, _odRawErrSink = scalarValue.Raw()
 		}},
 		{"Value.RawJSONToken", func() {
 			_odRawBytesSink, _odRawErrSink = scalarValue.RawJSONToken()

@@ -187,16 +187,14 @@ func TestStreamFormatsAndMalformedFraming(t *testing.T) {
 			}
 		}
 	})
-	t.Run("array malformed framing is lazy", func(t *testing.T) {
+	t.Run("array malformed framing is TAPE", func(t *testing.T) {
+		// C++ parser::iterate_many returns TAPE_ERROR when the outer
+		// brackets are missing; the Go stream reports it at Next.
 		for _, input := range []string{"1,2", "[1,2", "1,2]"} {
 			var parser ondemand.Parser
 			stream := parser.IterateManyWithFormat([]byte(input), ondemand.CommaDelimitedArray)
-			doc, err := stream.Next()
-			if err != nil {
-				t.Fatalf("%q Next=%v, want lazy doc", input, err)
-			}
-			if err := doc.Validate(); err == nil {
-				t.Fatalf("%q accepted malformed framing", input)
+			if _, err := stream.Next(); sj.CodeOf(err) != sj.CodeTape {
+				t.Fatalf("%q Next=%v, want TAPE_ERROR", input, err)
 			}
 		}
 	})
@@ -348,10 +346,11 @@ func TestStreamBatchOptionsAndLoadMany(t *testing.T) {
 
 func TestStreamStopsAfterErrorAndReusesParser(t *testing.T) {
 	var parser ondemand.Parser
+	// Stage 1 reports unescaped characters for the whole batch before any
+	// document is delivered, as C++ does.
 	bad := parser.IterateMany([]byte("{\"ok\":1} {\"bad\":\"a\x01b\"} {\"later\":2}"))
-	odStreamNext(t, bad)
 	if _, err := bad.Next(); sj.CodeOf(err) != sj.CodeUnescapedChars {
-		t.Fatalf("middle doc error=%v, want unescaped chars", err)
+		t.Fatalf("batch error=%v, want unescaped chars", err)
 	}
 	for range 2 {
 		if _, err := bad.Next(); !errors.Is(err, io.EOF) {

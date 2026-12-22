@@ -24,6 +24,16 @@ func splitStreamParts(input []byte, format StreamFormat) streamParts {
 	return streampkg.SplitStreamParts(input, format)
 }
 
+func splitBatchParts(input []byte, format StreamFormat, batchSize int) streamParts {
+	return streampkg.SplitBatchesInto(input, format, batchSize, nil, nil, nil, nil)
+}
+
+func splitBatchPartsReuse(
+	input []byte, format StreamFormat, starts []int, scratch []uint32,
+) streamParts {
+	return streampkg.SplitBatchesInto(input, format, 0, nil, nil, starts, scratch)
+}
+
 func splitStreamPartsReuse(
 	input []byte,
 	format StreamFormat,

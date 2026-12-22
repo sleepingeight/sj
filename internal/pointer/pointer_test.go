@@ -67,7 +67,7 @@ func TestParsePath(t *testing.T) {
 			want: []pointer.PathSeg{
 				{Key: "a"},
 				{Key: "b"},
-				{Index: 0, IsIndex: true},
+				{Key: "0", Index: 0, IsIndex: true},
 			},
 		},
 		{
@@ -102,7 +102,7 @@ func TestParsePath(t *testing.T) {
 		},
 		{
 			path: "$[12]",
-			want: []pointer.PathSeg{{Index: 12, IsIndex: true}},
+			want: []pointer.PathSeg{{Key: "12", Index: 12, IsIndex: true}},
 		},
 	}
 	for _, tt := range valid {
@@ -136,12 +136,13 @@ func TestParsePath(t *testing.T) {
 		t.Fatalf("ParsePathInto(nil) = %d, %v, %v; want 0, true, nil",
 			n, overflow, err)
 	}
-	if _, err := pointer.ParsePath(longPath + "."); sj.CodeOf(err) != sj.CodeInvalidJSONPointer {
-		t.Fatalf("ParsePath(long + invalid) error = %v, want invalid pointer", err)
+	if segs, err := pointer.ParsePath(longPath + "."); err != nil ||
+		len(segs) != 21 || segs[20].Key != "" {
+		t.Fatalf("ParsePath(long + empty key) = %d, %v; want 21 segments", len(segs), err)
 	}
 
 	for _, path := range []string{
-		"", "x", "$.", "$[", "$.a[", "$[0", "$[01]",
+		"", "x", "$[", "$.a[", "$[0",
 		"$['a'", `$["a"`, "$['a'x", "$.a['x'",
 	} {
 		t.Run("invalid_"+path, func(t *testing.T) {

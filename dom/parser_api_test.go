@@ -98,7 +98,7 @@ func TestParserEntryPoints(t *testing.T) {
 		{
 			name: "unclosed object",
 			in:   `{"a":`,
-			want: parseOutcome{code: sj.CodeIncompleteArrayOrObject, off: 5},
+			want: parseOutcome{code: sj.CodeTape, off: 5},
 		},
 		{name: "bad array", in: `[1,]`, want: parseOutcome{code: sj.CodeTape, off: 3}},
 		{name: "bad object", in: `{"a":}`, want: parseOutcome{code: sj.CodeTape, off: 5}},
@@ -112,7 +112,7 @@ func TestParserEntryPoints(t *testing.T) {
 		{
 			name: "trailing content",
 			in:   `{} []`,
-			want: parseOutcome{code: sj.CodeTrailingContent, off: 3},
+			want: parseOutcome{code: sj.CodeTape, off: 3},
 		},
 		{name: "invalid utf8", in: "\"\xff\"", want: parseOutcome{code: sj.CodeUTF8, off: -1}},
 		{
@@ -200,15 +200,15 @@ func TestParserLoneScalarParity(t *testing.T) {
 		{`  tru`, sj.CodeTAtom, 2},
 		{`+`, sj.CodeTape, 0},
 		{`.5`, sj.CodeTape, 0},
-		{`123{}`, sj.CodeTrailingContent, 3},
-		{` 123{}`, sj.CodeTrailingContent, 4},
-		{`123 456`, sj.CodeTrailingContent, 4},
-		{`true{}`, sj.CodeTrailingContent, 4},
-		{`true,`, sj.CodeTrailingContent, 4},
+		{`123{}`, sj.CodeTape, 3},
+		{` 123{}`, sj.CodeTape, 4},
+		{`123 456`, sj.CodeTape, 4},
+		{`true{}`, sj.CodeTape, 4},
+		{`true,`, sj.CodeTape, 4},
 		{"true\xff", sj.CodeUTF8, -1},
 		{"1\xff", sj.CodeUTF8, -1},
 		{"\x01", sj.CodeTape, 0},
-		{"1\x01", sj.CodeTape, 1},
+		{"1\x01", sj.CodeNumber, 0},
 		{`true`, sj.CodeOK, 0},
 		{`  -123.5e2  `, sj.CodeOK, 0},
 	}
@@ -411,7 +411,7 @@ func TestParserReuseAndInvalidation(t *testing.T) {
 		t.Fatal("initial parse wrong")
 	}
 	if _, err := p.Parse([]byte(`[9,`)); !errorIs(
-		err, sj.CodeIncompleteArrayOrObject, 3,
+		err, sj.CodeTape, 3,
 	) {
 		t.Fatalf("malformed parse error = %v", err)
 	}

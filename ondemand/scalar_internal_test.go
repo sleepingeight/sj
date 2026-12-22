@@ -106,16 +106,12 @@ func TestODAtomAndStringAccessors(t *testing.T) {
 	if got, err := doc.Bool(); err != nil || got {
 		t.Fatalf("false = %v, %v", got, err)
 	}
-	for _, bad := range []string{"truex", "true_", `true"x"`} {
+	// C++ value_iterator::parse_bool reports INCORRECT_TYPE for any atom
+	// that is not exactly true/false followed by a terminator.
+	for _, bad := range []string{"truex", "true_", `true"x"`, "falsex", "false_"} {
 		doc, _ = parseODForTest(t, bad, 0)
-		if _, err := doc.Root().Bool(); sj.CodeOf(err) != sj.CodeTAtom {
-			t.Fatalf("%q Bool err = %v, want t-atom", bad, err)
-		}
-	}
-	for _, bad := range []string{"falsex", "false_"} {
-		doc, _ = parseODForTest(t, bad, 0)
-		if _, err := doc.Root().Bool(); sj.CodeOf(err) != sj.CodeFAtom {
-			t.Fatalf("%q Bool err = %v, want f-atom", bad, err)
+		if _, err := doc.Root().Bool(); sj.CodeOf(err) != sj.CodeIncorrectType {
+			t.Fatalf("%q Bool err = %v, want incorrect type", bad, err)
 		}
 	}
 	doc, _ = parseODForTest(t, "null", 0)
@@ -242,7 +238,7 @@ func TestODNumberAccessorsAndPredicates(t *testing.T) {
 		{"-1.5e3", NumFloat64, 0, 0, -1500, true, false, sj.CodeOK},
 		{"-0.0", NumFloat64, 0, 0, math.Copysign(0, -1), true, false, sj.CodeOK},
 		{"18446744073709551616", NumBigInt, 0, 0, 0, false, true,
-			sj.CodeNumberOutOfRange},
+			sj.CodeBigint},
 	}
 	for _, tc := range cases {
 		doc, _ := parseODForTest(t, tc.json, 0)
@@ -318,7 +314,7 @@ func TestODNarrowingAndFloat32(t *testing.T) {
 		call func(Value) error
 	}{
 		{"256", sj.CodeNumberOutOfRange, func(v Value) error { _, e := v.Uint8(); return e }},
-		{"-1", sj.CodeNumberOutOfRange, func(v Value) error { _, e := v.Uint32(); return e }},
+		{"-1", sj.CodeIncorrectType, func(v Value) error { _, e := v.Uint32(); return e }},
 		{"128", sj.CodeNumberOutOfRange, func(v Value) error { _, e := v.Int8(); return e }},
 		{"4294967296", sj.CodeNumberOutOfRange, func(v Value) error {
 			_, e := v.Uint32()
@@ -463,6 +459,7 @@ func TestODScalarAccessorAllocations(t *testing.T) {
 	_, it := parseODForTest(t, `"a\nb"`, 0)
 	it.viewScratch = make([]byte, 0, 64)
 	allocs := testing.AllocsPerRun(1, func() {
+		it.pos = 0
 		if _, err := (Value{it: it, start: 0}).StringBytes(); err != nil {
 			t.Fatal(err)
 		}
@@ -475,6 +472,7 @@ func TestODScalarAccessorAllocations(t *testing.T) {
 		t.Fatal(err)
 	}
 	allocs = testing.AllocsPerRun(1, func() {
+		it.pos = 0
 		if _, err := (Value{it: it, start: 0}).Int64(); err != nil {
 			t.Fatal(err)
 		}

@@ -153,7 +153,7 @@ func TestDOMTypedReads(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := el.Int64(); !builderErrorIs(err, sj.CodeIncorrectType, -1) {
+	if _, err := el.Int64(); !builderErrorIs(err, sj.CodeNumberOutOfRange, -1) {
 		t.Fatalf("uint max Int64 error = %v", err)
 	}
 
@@ -161,7 +161,7 @@ func TestDOMTypedReads(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := el.Uint64(); !builderErrorIs(err, sj.CodeIncorrectType, -1) {
+	if _, err := el.Uint64(); !builderErrorIs(err, sj.CodeNumberOutOfRange, -1) {
 		t.Fatalf("negative Uint64 error = %v", err)
 	}
 

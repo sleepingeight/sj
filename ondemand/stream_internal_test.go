@@ -19,7 +19,7 @@ func TestIterateManySplitAndTruncation(t *testing.T) {
 		{"whitespace only", "   ", nil, nil, 0},
 		{"bom only", bom, nil, nil, 0},
 		{"bom then whitespace", bom + " \r\n\t", nil, nil, 0},
-		{"bom then truncated", bom + `[1] {`, []string{bom + `[1]`}, []int{0}, 1},
+		{"bom then truncated", bom + `[1] {`, []string{`[1]`}, []int{0}, 1},
 		{"truncated container", `[1,2,3]  {"1":1} [1,2  `,
 			[]string{`[1,2,3]`, `{"1":1}`}, []int{0, 9}, 6},
 		{"truncated container no trailing space", `[1,2,3] {"1":1} [1,2`,
@@ -78,9 +78,15 @@ func TestIterateManySplitAndTruncation(t *testing.T) {
 			stream := p.IterateMany(input)
 			gotDocs := make([]string, len(stream.parts))
 			gotStarts := make([]int, len(stream.parts))
+			// Offsets are relative to the input after a leading BOM, as
+			// CurrentIndex reports them.
+			metaInput := input
+			if len(input) >= 3 && input[0] == 0xef && input[1] == 0xbb && input[2] == 0xbf {
+				metaInput = input[3:]
+			}
 			for i, doc := range stream.parts {
 				gotDocs[i] = string(doc)
-				gotStarts[i] = cap(input) - cap(doc)
+				gotStarts[i] = cap(metaInput) - cap(doc)
 			}
 			if len(gotDocs) != len(tt.documents) ||
 				(len(gotDocs) > 0 && !reflect.DeepEqual(gotDocs, tt.documents)) {

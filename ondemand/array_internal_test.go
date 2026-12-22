@@ -145,8 +145,9 @@ func TestODArrayTrailingCommas(t *testing.T) {
 	if key, err := field.UnescapedKey(); err != nil || key != "a" {
 		t.Fatalf("key = %q, %v", key, err)
 	}
-	if _, ok, err := object.Next(); err != nil || ok {
-		t.Fatalf("after trailing comma ok=%v err=%v", ok, err)
+	// A comma must be followed by a key, as in C++.
+	if _, ok, err := object.Next(); ok || sj.CodeOf(err) != sj.CodeTape {
+		t.Fatalf("after trailing comma ok=%v err=%v, want tape", ok, err)
 	}
 }
 

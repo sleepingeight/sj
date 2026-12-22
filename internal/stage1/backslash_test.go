@@ -42,32 +42,28 @@ func TestScanIndexesWithBackslashSawOnErrorCapacityIndependent(t *testing.T) {
 			wantOffset: 2,
 		},
 		{
-			name:       "outside backslash before control inline",
-			input:      []byte{'[', '1', '\\', 0x01, ']'},
-			wantSaw:    true,
-			wantCode:   sj.CodeTape,
-			wantOffset: 3,
+			name:     "outside backslash before control inline",
+			input:    []byte{'[', '1', '\\', 0x01, ']'},
+			wantSaw:  true,
+			wantCode: sj.CodeOK,
 		},
 		{
-			name:       "outside control before backslash inline",
-			input:      []byte{'[', 0x01, '\\', ']'},
-			wantSaw:    false,
-			wantCode:   sj.CodeTape,
-			wantOffset: 1,
+			name:     "outside control before backslash inline",
+			input:    []byte{'[', 0x01, '\\', ']'},
+			wantSaw:  true,
+			wantCode: sj.CodeOK,
 		},
 		{
-			name:       "control before later block backslash",
-			input:      longBefore,
-			wantSaw:    false,
-			wantCode:   sj.CodeTape,
-			wantOffset: 10,
+			name:     "control before later block backslash",
+			input:    longBefore,
+			wantSaw:  true,
+			wantCode: sj.CodeOK,
 		},
 		{
-			name:       "backslash before later control",
-			input:      longAfter,
-			wantSaw:    true,
-			wantCode:   sj.CodeTape,
-			wantOffset: 20,
+			name:     "backslash before later control",
+			input:    longAfter,
+			wantSaw:  true,
+			wantCode: sj.CodeOK,
 		},
 	}
 	for _, tc := range cases {
@@ -88,10 +84,16 @@ func TestScanIndexesWithBackslashSawOnErrorCapacityIndependent(t *testing.T) {
 					t.Fatalf("cap %d: code = %v, want %v",
 						capacity, sj.CodeOf(err), tc.wantCode)
 				}
-				typed, ok := errors.AsType[*sjerr.Error](err)
-				if !ok || typed.Offset != tc.wantOffset {
-					t.Fatalf("cap %d: err = %v, want offset %d",
-						capacity, err, tc.wantOffset)
+				if tc.wantCode == sj.CodeOK {
+					if err != nil {
+						t.Fatalf("cap %d: err = %v, want nil", capacity, err)
+					}
+				} else {
+					typed, ok := errors.AsType[*sjerr.Error](err)
+					if !ok || typed.Offset != tc.wantOffset {
+						t.Fatalf("cap %d: err = %v, want offset %d",
+							capacity, err, tc.wantOffset)
+					}
 				}
 				if capacity == 0 {
 					firstIdx = idx

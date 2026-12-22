@@ -39,7 +39,7 @@ func buildDOMForTest(
 		return Element{}, err
 	}
 	if bd.pos < bd.idxLen {
-		return Element{}, errAt(sjerr.CodeTrailingContent, int64(idx[bd.pos]))
+		return Element{}, errAt(sjerr.CodeTape, int64(idx[bd.pos]))
 	}
 	store := &domStore{}
 	store.setStorage(bd.tape, bd.nums, bd.strs)
@@ -268,11 +268,11 @@ func TestDOMBuilderErrors(t *testing.T) {
 		{name: "object missing colon", input: `{"x" 1}`, code: sjerr.CodeTape, offset: 5},
 		{name: "invalid escape", input: `{"x":"\q"}`, code: sjerr.CodeString, offset: 6},
 		{name: "lone surrogate", input: `"\uD800"`, code: sjerr.CodeString, offset: 7},
-		{name: "incomplete array", input: `[1`, code: sjerr.CodeIncompleteArrayOrObject, offset: 2},
+		{name: "incomplete array", input: `[1`, code: sjerr.CodeTape, offset: 2},
 		{
 			name:   "incomplete object",
 			input:  `{"a":`,
-			code:   sjerr.CodeIncompleteArrayOrObject,
+			code:   sjerr.CodeTape,
 			offset: 5,
 		},
 		{name: "bad true atom", input: `tru`, code: sjerr.CodeTAtom, offset: 0},
@@ -300,7 +300,7 @@ func TestDOMBuilderErrors(t *testing.T) {
 	}
 
 	_, err := buildDOM(t, `{} []`)
-	checkBuilderError(t, err, sjerr.CodeTrailingContent, 3)
+	checkBuilderError(t, err, sjerr.CodeTape, 3)
 
 	// Raw controls and unclosed strings are rejected by stage 1 before the
 	// builder runs.
