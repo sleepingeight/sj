@@ -3,6 +3,8 @@ package ondemand
 import (
 	"bytes"
 	"encoding/binary"
+	"math"
+	"strconv"
 
 	"github.com/sleepingeight/sj"
 	"github.com/sleepingeight/sj/internal/number"
@@ -56,6 +58,61 @@ func validateEscapedString(b []byte, start, end int) error {
 		} else if cp >= 0xDC00 && cp <= 0xDFFF {
 			return errAt(sjerr.CodeString, int64(i))
 		}
+	}
+	return nil
+}
+
+// validateNumberValue mirrors C++ validate_number: common numeric tokens whose
+// decimal magnitude is provably finite avoid a full double parse, while long
+// integers and large exponents are parsed as doubles so overflow to infinity
+// reports CodeNumber.
+func validateNumberValue(b []byte, start, end int) error {
+	p := start
+	if b[p] == '-' {
+		p++
+	}
+	intStart := p
+	for p < end && b[p] >= '0' && b[p] <= '9' {
+		p++
+	}
+	intDigits := p - intStart
+	q := p
+	needDouble := intDigits > 300
+	if !needDouble {
+		if q < end && b[q] == '.' {
+			q++
+			fracStart := q
+			for q < end && b[q] >= '0' && b[q] <= '9' {
+				q++
+			}
+			if q == fracStart {
+				return errAt(sjerr.CodeNumber, int64(start))
+			}
+		}
+		if q < end && (b[q] == 'e' || b[q] == 'E') {
+			q++
+			if q < end && (b[q] == '+' || b[q] == '-') {
+				q++
+			}
+			expStart := q
+			for q < end && b[q] >= '0' && b[q] <= '9' {
+				q++
+			}
+			expDigits := q - expStart
+			if expDigits == 0 {
+				return errAt(sjerr.CodeNumber, int64(start))
+			}
+			if expDigits > 2 || intDigits > 200 {
+				needDouble = true
+			}
+		}
+	}
+	if !needDouble {
+		return nil
+	}
+	f, err := strconv.ParseFloat(string(b[start:end]), 64)
+	if err != nil && math.IsInf(f, 0) {
+		return errAt(sjerr.CodeNumber, int64(start))
 	}
 	return nil
 }
@@ -153,8 +210,12 @@ func (c *validator) value(pos, depth int) (int, error) {
 		if ch != '-' && (ch < '0' || ch > '9') {
 			return 0, errAt(sjerr.CodeTape, int64(start))
 		}
-		if _, code, off := number.ScanNumberStatus(it.b, start, it.n); code != sjerr.CodeOK {
+		end, code, off := number.ScanNumberStatus(it.b, start, it.n)
+		if code != sjerr.CodeOK {
 			return 0, errAt(code, off)
+		}
+		if err := validateNumberValue(it.b, start, end); err != nil {
+			return 0, err
 		}
 		return pos + 1, nil
 	}

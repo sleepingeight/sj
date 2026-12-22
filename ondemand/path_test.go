@@ -158,6 +158,104 @@ func TestOnDemandPointerEdges(t *testing.T) {
 	}
 }
 
+func TestOnDemandPointerValidationOrder(t *testing.T) {
+	const input = `{"obj":{"f":4.2,"s":"x"},"arr":[0,{"x":4}],"~1":1,"a/b":2}`
+	var p ondemand.Parser
+	check := func(ptr string, want sj.Code) {
+		t.Helper()
+		doc, err := p.Iterate([]byte(input))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = doc.AtPointer(ptr)
+		if sj.CodeOf(err) != want {
+			t.Fatalf("AtPointer(%q) error=%v, want %v", ptr, err, want)
+		}
+	}
+	check("/arr/x", sj.CodeIncorrectType)
+	check("/arr/x/~2", sj.CodeIncorrectType)
+	check("/arr/-", sj.CodeIndexOutOfBounds)
+	check("/missing/~2", sj.CodeNoSuchField)
+	check("/obj/f/~2", sj.CodeInvalidJSONPointer)
+	check("/obj/f/4~", sj.CodeInvalidJSONPointer)
+	check("/obj/f/~1", sj.CodeNoSuchField)
+	check("/obj/f/4.2", sj.CodeNoSuchField)
+	check("/obj/f/~0~2", sj.CodeNoSuchField)
+	check("/obj/f/ok~0/bad~2", sj.CodeNoSuchField)
+	check("/arr/-", sj.CodeIndexOutOfBounds)
+	check("/arr/-/x", sj.CodeIncorrectType)
+	check("/arr/-/0/x", sj.CodeIncorrectType)
+	check("/arr/18446744073709551616x", sj.CodeIndexOutOfBounds)
+	check("/~01", sj.CodeOK)
+	check("/a~1b", sj.CodeOK)
+
+	arrayDoc, err := p.Iterate([]byte(`[10,20,30]`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		ptr  string
+		code sj.Code
+	}{
+		{"/-", sj.CodeIndexOutOfBounds},
+		{"/-/x", sj.CodeIncorrectType},
+		{"/-/0/x", sj.CodeIncorrectType},
+		{"/18446744073709551616x", sj.CodeIndexOutOfBounds},
+		{"/0x", sj.CodeIncorrectType},
+	} {
+		if _, err := arrayDoc.Root().AtPointer(tc.ptr); sj.CodeOf(err) != tc.code {
+			t.Errorf("array AtPointer(%q) error=%v, want %v", tc.ptr, err, tc.code)
+		}
+	}
+	if _, err := arrayDoc.Root().AtPath("$[-]"); sj.CodeOf(err) != sj.CodeIndexOutOfBounds {
+		t.Errorf("array AtPath($[-]) error=%v, want index out of bounds", err)
+	}
+	if _, err := arrayDoc.Root().AtPath("$[-].x"); sj.CodeOf(err) != sj.CodeIncorrectType {
+		t.Errorf("array AtPath($[-].x) error=%v, want incorrect type", err)
+	}
+
+	scalarDoc, err := p.Iterate([]byte(`1`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := scalarDoc.AtPointer(""); sj.CodeOf(err) != sj.CodeScalarDocumentAsValue {
+		t.Errorf("scalar Document.AtPointer(empty) error=%v, want scalar document", err)
+	}
+	if _, err := scalarDoc.AtPointer("/a"); sj.CodeOf(err) != sj.CodeInvalidJSONPointer {
+		t.Errorf("scalar Document.AtPointer(/a) error=%v, want invalid pointer", err)
+	}
+	scalarRoot := scalarDoc.Root()
+	if v, err := scalarRoot.AtPointer(""); err != nil {
+		t.Errorf("scalar Value.AtPointer(empty): %v", err)
+	} else if typ, err := v.Type(); err != nil || typ != ondemand.TypeNumber {
+		t.Errorf("scalar Value.AtPointer(empty) type=%v, %v", typ, err)
+	}
+	if _, err := scalarRoot.AtPointer("/a"); sj.CodeOf(err) != sj.CodeNoSuchField {
+		t.Errorf("scalar Value.AtPointer(/a) error=%v, want no such field", err)
+	}
+}
+
+func TestOnDemandQuotedEscapeConversionDifference(t *testing.T) {
+	// JSONPathToPointer follows the C++ converter and rejects a quoted key
+	// containing an escaped quote; AtPath parses the same key directly and
+	// resolves it.
+	if _, err := sj.JSONPathToPointer(`$['a\'b']`); sj.CodeOf(err) != sj.CodeInvalidJSONPointer {
+		t.Fatalf("JSONPathToPointer error=%v, want invalid pointer", err)
+	}
+	var p ondemand.Parser
+	doc, err := p.Iterate([]byte(`{"a'b":7}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := doc.Root().AtPath(`$['a\'b']`)
+	if err != nil {
+		t.Fatalf("AtPath error=%v", err)
+	}
+	if n := odInt64(t, got); n != 7 {
+		t.Fatalf("AtPath=%d, want 7", n)
+	}
+}
+
 func TestOnDemandPathVariants(t *testing.T) {
 	tests := []struct {
 		name  string
@@ -225,6 +323,16 @@ func TestOnDemandPathVariants(t *testing.T) {
 				t.Fatalf("got %d, want 6", n)
 			}
 		}},
+		{
+			"quoted star key",
+			`{"*":{"x":1},"other":{"x":2}}`,
+			`$['*'].x`,
+			func(t *testing.T, v ondemand.Value) {
+				if n := odInt64(t, v); n != 1 {
+					t.Fatalf("quoted star=%d, want 1", n)
+				}
+			},
+		},
 		{"root dollar", `{"a":1}`, "$", func(t *testing.T, v ondemand.Value) {
 			if typ, err := v.Type(); err != nil || typ != ondemand.TypeObject {
 				t.Fatalf("root type=%v, %v", typ, err)
@@ -258,6 +366,7 @@ func TestOnDemandPathVariants(t *testing.T) {
 	}{
 		{"", sj.CodeInvalidJSONPointer},
 		{"x", sj.CodeInvalidJSONPointer},
+		{"$.arr.", sj.CodeInvalidJSONPointer},
 		{"$.arr[", sj.CodeInvalidJSONPointer},
 		{"$.arr[01]", sj.CodeInvalidJSONPointer},
 		{"$.*", sj.CodeInvalidJSONPointer},
@@ -266,30 +375,59 @@ func TestOnDemandPathVariants(t *testing.T) {
 		{"$.arr.5", sj.CodeIndexOutOfBounds},
 		{"$.arr.missing", sj.CodeIncorrectType},
 		{"$.missing", sj.CodeNoSuchField},
-		{"$.arr.-", sj.CodeIncorrectType},
+		{"$.arr.-", sj.CodeIndexOutOfBounds},
 	} {
 		if _, err := root.AtPath(tc.path); sj.CodeOf(err) != tc.code {
 			t.Errorf("AtPath(%q) error=%v, want %v", tc.path, err, tc.code)
 		}
 	}
-	if _, err := root.AtPath("$[0]"); sj.CodeOf(err) != sj.CodeIncorrectType {
-		t.Errorf("object AtPath($[0]) error=%v, want incorrect type", err)
+	if _, err := root.AtPath("$[0]"); sj.CodeOf(err) != sj.CodeNoSuchField {
+		t.Errorf("object AtPath($[0]) error=%v, want no such field", err)
 	}
 	arrayDoc, err := p.Iterate([]byte(`[10,20]`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := arrayDoc.Root().AtPath("$['0']"); sj.CodeOf(err) != sj.CodeIncorrectType {
-		t.Errorf("array quoted index error=%v, want incorrect type", err)
+	if v, err := arrayDoc.Root().AtPath("$['0']"); err != nil {
+		t.Fatalf("array quoted index: %v", err)
+	} else if n := odInt64(t, v); n != 10 {
+		t.Errorf("array quoted index=%d, want 10", n)
 	}
 	scalarDoc, err := p.Iterate([]byte(`1`))
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, path := range []string{"$.a", "$.a.b", "$[0]"} {
-		if _, err := scalarDoc.Root().AtPath(path); sj.CodeOf(err) != sj.CodeIncorrectType {
-			t.Errorf("scalar AtPath(%q) error=%v, want incorrect type", path, err)
+		if _, err := scalarDoc.Root().AtPath(path); sj.CodeOf(err) != sj.CodeInvalidJSONPointer {
+			t.Errorf("scalar AtPath(%q) error=%v, want invalid pointer", path, err)
 		}
+	}
+	for _, path := range []string{"", "$"} {
+		if _, err := scalarDoc.AtPath(path); sj.CodeOf(err) != sj.CodeScalarDocumentAsValue {
+			t.Errorf("scalar Document.AtPath(%q) error=%v, want scalar document", path, err)
+		}
+	}
+	if v, err := scalarDoc.Root().AtPath("$"); err != nil {
+		t.Errorf("scalar Value.AtPath($): %v", err)
+	} else if n := odInt64(t, v); n != 1 {
+		t.Errorf("scalar Value.AtPath($)=%d, want 1", n)
+	}
+	// The bracket index also addresses an object key named "0".
+	keyDoc, err := p.Iterate([]byte(`{"0":"zero","*":{"x":1},"other":{"x":2}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v, err := keyDoc.Root().AtPath("$[0]"); err != nil {
+		t.Fatalf("object numeric key: %v", err)
+	} else if got, err := v.String(); err != nil || got != "zero" {
+		t.Errorf("object numeric key=%q, %v", got, err)
+	}
+	nestedDoc, err := p.Iterate([]byte(`{"a":1}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := nestedDoc.Root().AtPath("$.a.b"); sj.CodeOf(err) != sj.CodeNoSuchField {
+		t.Errorf("nested scalar AtPath error=%v, want no such field", err)
 	}
 	longPath := "$" + strings.Repeat(".a", 10)
 	longDoc, err := p.Iterate(
@@ -570,6 +708,65 @@ func TestOnDemandWildcardPaths(t *testing.T) {
 	}); err != nil || nestedCalls != 2 {
 		t.Fatalf("nested wildcard err=%v calls=%d", err, nestedCalls)
 	}
+
+	// A quoted * segment acts as a wildcard in wildcard walks, as in C++.
+	starDoc, err := p.Iterate([]byte(`{"*":{"x":1},"other":{"x":2},"0":{"x":3}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got = collectInts(t, nil, func(fn func(ondemand.Value) error) error {
+		return starDoc.ForEachAtPathWithWildcard(`$['*'].x`, fn)
+	})
+	if len(got) != 3 || got[0] != 1 || got[1] != 2 || got[2] != 3 {
+		t.Fatalf("quoted wildcard values=%v, want [1 2 3]", got)
+	}
+	got = collectInts(t, nil, func(fn func(ondemand.Value) error) error {
+		return starDoc.ForEachAtPathWithWildcard("$[0].x", fn)
+	})
+	if len(got) != 1 || got[0] != 3 {
+		t.Fatalf("numeric object key wildcard values=%v, want [3]", got)
+	}
+	matrixDoc, err := p.Iterate([]byte(`[[10],[20]]`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got = collectInts(t, nil, func(fn func(ondemand.Value) error) error {
+		return matrixDoc.Root().ForEachAtPathWithWildcard("$[*][0]", fn)
+	})
+	if len(got) != 2 || got[0] != 10 || got[1] != 20 {
+		t.Fatalf("array index wildcard values=%v, want [10 20]", got)
+	}
+	if err := starDoc.Root().ForEachAtPathWithWildcard("$.missing[*]", func(ondemand.Value) error {
+		return nil
+	}); err != nil {
+		t.Fatalf("missing before wildcard error=%v", err)
+	}
+	if err := matrixDoc.Root().ForEachAtPathWithWildcard("$[x]", func(ondemand.Value) error {
+		return nil
+	}); sj.CodeOf(err) != sj.CodeInvalidJSONPointer {
+		t.Fatalf("non-digit wildcard array segment error=%v, want invalid pointer", err)
+	}
+	scalarDoc, err := p.Iterate([]byte(`1`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := scalarDoc.ForEachAtPathWithWildcard("$", func(ondemand.Value) error {
+		return nil
+	}); sj.CodeOf(err) != sj.CodeScalarDocumentAsValue {
+		t.Fatalf("scalar document wildcard root error=%v, want scalar document", err)
+	}
+	if err := scalarDoc.ForEachAtPathWithWildcard("$.a", func(ondemand.Value) error {
+		return nil
+	}); sj.CodeOf(err) != sj.CodeInvalidJSONPointer {
+		t.Fatalf("scalar document wildcard path error=%v, want invalid pointer", err)
+	}
+	scalarCalls := 0
+	if err := scalarDoc.Root().ForEachAtPathWithWildcard("$", func(ondemand.Value) error {
+		scalarCalls++
+		return nil
+	}); err != nil || scalarCalls != 1 {
+		t.Fatalf("scalar value wildcard root err=%v calls=%d", err, scalarCalls)
+	}
 }
 
 func TestOnDemandPathZeroReceivers(t *testing.T) {
@@ -640,10 +837,10 @@ func TestOnDemandPathAllocations(t *testing.T) {
 		{name: "Document AtPath", run: func() {
 			_odPathValueSink, _odPathErrSink = doc.AtPath("$.a.b[2]")
 		}},
-		{name: "wildcard simple", max: 2, run: func() {
+		{name: "wildcard simple", max: 1, run: func() {
 			_odPathErrSink = root.ForEachAtPathWithWildcard("$.*.x", odWildcardAllocCallback)
 		}},
-		{name: "wildcard escaped", max: 3, run: func() {
+		{name: "wildcard escaped", max: 2, run: func() {
 			_odPathErrSink = root.ForEachAtPathWithWildcard(`$['a\'b'].*`, odWildcardAllocCallback)
 		}},
 	}

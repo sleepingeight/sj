@@ -1,6 +1,7 @@
 package ondemand
 
 import (
+	"strconv"
 	"strings"
 
 	"github.com/sleepingeight/sj"
@@ -38,6 +39,53 @@ func (v Value) findFieldFresh(key string) (Value, error) {
 	return Value{it: it, start: pos}, nil
 }
 
+// parseArrayPointerSegment parses an array index token from AtPointer or
+// AtPath, validating each byte in order like C++. Only a terminal "-" token
+// reports CodeIndexOutOfBounds; "-" with a following segment is a non-digit
+// CodeIncorrectType. Overflow returns CodeIndexOutOfBounds before any later
+// non-digit byte is seen.
+func parseArrayPointerSegment(seg string, more bool) (int, error) {
+	if seg == "" {
+		return 0, staticError(sjerr.CodeInvalidJSONPointer)
+	}
+	if seg == "-" && !more {
+		return 0, staticError(sjerr.CodeIndexOutOfBounds)
+	}
+	const maxInt = int(^uint(0) >> 1)
+	value := 0
+	for i := range len(seg) {
+		c := seg[i]
+		if c < '0' || c > '9' {
+			return 0, staticError(sjerr.CodeIncorrectType)
+		}
+		if i > 0 && seg[0] == '0' {
+			return 0, staticError(sjerr.CodeInvalidJSONPointer)
+		}
+		d := int(c - '0')
+		if value > (maxInt-d)/10 {
+			return 0, staticError(sjerr.CodeIndexOutOfBounds)
+		}
+		value = value*10 + d
+	}
+	return value, nil
+}
+
+// pointerSuffixWellFormed mirrors the C++ value/pointer fallback check: it
+// looks only at the first '~' escape in the remaining pointer suffix.
+func pointerSuffixWellFormed(ptr string) bool {
+	if ptr == "" || ptr[0] != '/' {
+		return false
+	}
+	escape := strings.IndexByte(ptr, '~')
+	if escape < 0 {
+		return true
+	}
+	if escape == len(ptr)-1 {
+		return false
+	}
+	return ptr[escape+1] == '0' || ptr[escape+1] == '1'
+}
+
 // AtPointer returns the value at a JSON Pointer (RFC 6901). An empty pointer
 // returns the receiver. Pointers without ~ escapes do not allocate.
 func (v Value) AtPointer(ptr string) (Value, error) {
@@ -47,26 +95,17 @@ func (v Value) AtPointer(ptr string) (Value, error) {
 	if ptr[0] != '/' {
 		return Value{}, staticError(sjerr.CodeInvalidJSONPointer)
 	}
-	hasEscape := strings.IndexByte(ptr, '~') >= 0
-	if hasEscape && !pointer.WellFormed(ptr) {
-		return Value{}, staticError(sjerr.CodeInvalidJSONPointer)
-	}
 	cur := v
-	rest := ptr[1:]
+	remaining := ptr
 	for {
-		seg := rest
+		body := remaining[1:]
+		seg := body
 		more := false
-		if i := strings.IndexByte(rest, '/'); i >= 0 {
-			seg = rest[:i]
-			rest = rest[i+1:]
+		nextRemaining := ""
+		if i := strings.IndexByte(body, '/'); i >= 0 {
+			seg = body[:i]
+			nextRemaining = body[i:]
 			more = true
-		}
-		if strings.IndexByte(seg, '~') >= 0 {
-			unescaped, err := pointer.UnescapePointerSeg(seg)
-			if err != nil {
-				return Value{}, publicError(err)
-			}
-			seg = unescaped
 		}
 		t, err := cur.Type()
 		if err != nil {
@@ -74,17 +113,22 @@ func (v Value) AtPointer(ptr string) (Value, error) {
 		}
 		switch t {
 		case TypeObject:
-			cur, err = cur.findFieldFresh(seg)
+			key := seg
+			if strings.IndexByte(key, '~') >= 0 {
+				unescaped, unescapeErr := pointer.UnescapePointerSeg(key)
+				if unescapeErr != nil {
+					return Value{}, publicError(unescapeErr)
+				}
+				key = unescaped
+			}
+			cur, err = cur.findFieldFresh(key)
 			if err != nil {
 				return Value{}, err
 			}
 		case TypeArray:
-			if seg == "-" {
-				return Value{}, staticError(sjerr.CodeIndexOutOfBounds)
-			}
-			idx, idxErr := pointer.ParseArrayIndex(seg)
+			idx, idxErr := parseArrayPointerSegment(seg, more)
 			if idxErr != nil {
-				return Value{}, publicError(idxErr)
+				return Value{}, idxErr
 			}
 			arr, arrErr := cur.Array()
 			if arrErr != nil {
@@ -95,11 +139,15 @@ func (v Value) AtPointer(ptr string) (Value, error) {
 				return Value{}, err
 			}
 		default:
-			return Value{}, staticError(sjerr.CodeNoSuchField)
+			if pointerSuffixWellFormed(remaining) {
+				return Value{}, staticError(sjerr.CodeNoSuchField)
+			}
+			return Value{}, staticError(sjerr.CodeInvalidJSONPointer)
 		}
 		if !more {
 			return cur, nil
 		}
+		remaining = nextRemaining
 	}
 }
 
@@ -110,13 +158,25 @@ func (o Object) AtPointer(ptr string) (Value, error) { return o.v.AtPointer(ptr)
 func (a Array) AtPointer(ptr string) (Value, error) { return a.v.AtPointer(ptr) }
 
 // AtPointer returns the root value at a JSON Pointer, rewinding the document
-// and clearing cached object cursors first.
+// and clearing cached object cursors first. Scalar documents report
+// CodeScalarDocumentAsValue for an empty pointer and CodeInvalidJSONPointer for
+// a non-empty pointer, matching C++ document::at_pointer.
 func (d *Document) AtPointer(ptr string) (Value, error) {
 	if d != nil && d.v.it != nil {
 		d.v.it.clearObjectPositions()
 	}
 	if err := d.Rewind(); err != nil {
 		return Value{}, err
+	}
+	t, err := d.Root().Type()
+	if err != nil {
+		return Value{}, err
+	}
+	if t != TypeObject && t != TypeArray {
+		if ptr == "" {
+			return Value{}, staticError(sjerr.CodeScalarDocumentAsValue)
+		}
+		return Value{}, staticError(sjerr.CodeInvalidJSONPointer)
 	}
 	return d.Root().AtPointer(ptr)
 }
@@ -168,38 +228,32 @@ func (v Value) AtPath(path string) (Value, error) {
 		if seg.Wildcard {
 			return Value{}, staticError(sjerr.CodeInvalidJSONPointer)
 		}
-		switch {
-		case seg.PointerStep:
-			switch t {
-			case TypeArray:
-				idx, idxErr := pointer.ParseArrayIndex(seg.Key)
-				if idxErr != nil {
-					return Value{}, publicError(idxErr)
+		switch t {
+		case TypeObject:
+			key := seg.Key
+			if seg.IsIndex {
+				key = strconv.Itoa(seg.Index)
+			}
+			cur, err = cur.findFieldFresh(key)
+		case TypeArray:
+			var idx int
+			if seg.IsIndex {
+				idx = seg.Index
+			} else {
+				idx, err = parseArrayPointerSegment(seg.Key, i+1 < len(segs))
+			}
+			if err == nil {
+				var arr Array
+				arr, err = cur.Array()
+				if err == nil {
+					cur, err = arr.At(idx)
 				}
-				arr, arrErr := cur.Array()
-				if arrErr != nil {
-					return Value{}, arrErr
-				}
-				cur, err = arr.At(idx)
-			case TypeObject:
-				cur, err = cur.findFieldFresh(seg.Key)
-			default:
-				return Value{}, staticError(sjerr.CodeIncorrectType)
 			}
-		case seg.IsIndex:
-			if t != TypeArray {
-				return Value{}, staticError(sjerr.CodeIncorrectType)
-			}
-			arr, arrErr := cur.Array()
-			if arrErr != nil {
-				return Value{}, arrErr
-			}
-			cur, err = arr.At(seg.Index)
 		default:
-			if t != TypeObject {
-				return Value{}, staticError(sjerr.CodeIncorrectType)
+			if i == 0 {
+				return Value{}, staticError(sjerr.CodeInvalidJSONPointer)
 			}
-			cur, err = cur.findFieldFresh(seg.Key)
+			return Value{}, staticError(sjerr.CodeNoSuchField)
 		}
 		if err != nil {
 			return Value{}, err
@@ -217,8 +271,9 @@ func (o Object) AtPath(path string) (Value, error) { return o.v.AtPath(path) }
 func (a Array) AtPath(path string) (Value, error) { return a.v.AtPath(path) }
 
 // AtPath returns the root value at a JSONPath subset expression, rewinding
-// the document and clearing cached object cursors first. An empty path returns
-// the root value.
+// the document and clearing cached object cursors first. An empty path or $
+// returns the root on container documents; scalar documents report
+// CodeScalarDocumentAsValue like C++ document::get_value.
 func (d *Document) AtPath(path string) (Value, error) {
 	if d != nil && d.v.it != nil {
 		d.v.it.clearObjectPositions()
@@ -226,7 +281,14 @@ func (d *Document) AtPath(path string) (Value, error) {
 	if err := d.Rewind(); err != nil {
 		return Value{}, err
 	}
-	if path == "" {
+	if path == "" || path == "$" {
+		t, err := d.Root().Type()
+		if err != nil {
+			return Value{}, err
+		}
+		if t != TypeObject && t != TypeArray {
+			return Value{}, staticError(sjerr.CodeScalarDocumentAsValue)
+		}
 		return d.Root(), nil
 	}
 	return d.Root().AtPath(path)
@@ -237,6 +299,17 @@ func pathMatchingFailure(err error) bool {
 	case sj.CodeNoSuchField, sj.CodeIndexOutOfBounds,
 		sj.CodeIncorrectType, sj.CodeInvalidJSONPointer:
 		return true
+	}
+	return false
+}
+
+// pathWildcardFollows reports whether a wildcard occurs from segment i on.
+// Like C++, a quoted * segment also acts as a wildcard in wildcard walks.
+func pathWildcardFollows(segs []pointer.PathSeg, i int) bool {
+	for ; i < len(segs); i++ {
+		if segs[i].Wildcard || segs[i].Key == "*" {
+			return true
+		}
 	}
 	return false
 }
@@ -260,7 +333,11 @@ func (v Value) ForEachAtPathWithWildcard(path string, fn func(Value) error) erro
 		if err != nil {
 			return true, err
 		}
-		if seg.Wildcard {
+		key := seg.Key
+		if seg.IsIndex {
+			key = strconv.Itoa(seg.Index)
+		}
+		if seg.Wildcard || key == "*" {
 			switch t {
 			case TypeObject:
 				obj, err := cur.Object()
@@ -305,47 +382,28 @@ func (v Value) ForEachAtPathWithWildcard(path string, fn func(Value) error) erro
 				}
 				return false, rangeErr
 			}
-			return true, staticError(sjerr.CodeIncorrectType)
+			return true, staticError(sjerr.CodeInvalidJSONPointer)
 		}
 		var next Value
-		switch {
-		case seg.PointerStep:
-			switch t {
-			case TypeArray:
-				idx, idxErr := pointer.ParseArrayIndex(seg.Key)
-				if idxErr != nil {
-					err = publicError(idxErr)
-				} else {
-					var arr Array
-					arr, err = cur.Array()
-					if err == nil {
-						next, err = arr.At(idx)
-					}
-				}
-			case TypeObject:
-				next, err = cur.findFieldFresh(seg.Key)
-			default:
-				err = staticError(sjerr.CodeIncorrectType)
-			}
-		case seg.IsIndex:
-			if t != TypeArray {
-				err = staticError(sjerr.CodeIncorrectType)
+		switch t {
+		case TypeObject:
+			next, err = cur.findFieldFresh(key)
+		case TypeArray:
+			idx, idxErr := pointer.ParseArrayIndex(key)
+			if idxErr != nil {
+				err = publicError(idxErr)
 			} else {
 				var arr Array
 				arr, err = cur.Array()
 				if err == nil {
-					next, err = arr.At(seg.Index)
+					next, err = arr.At(idx)
 				}
 			}
 		default:
-			if t != TypeObject {
-				err = staticError(sjerr.CodeIncorrectType)
-			} else {
-				next, err = cur.findFieldFresh(seg.Key)
-			}
+			err = staticError(sjerr.CodeInvalidJSONPointer)
 		}
 		if err != nil {
-			if pointer.WildcardFollows(segs, i) && pathMatchingFailure(err) {
+			if pathWildcardFollows(segs, i) && pathMatchingFailure(err) {
 				return true, nil
 			}
 			return true, err
@@ -376,6 +434,15 @@ func (d *Document) ForEachAtPathWithWildcard(path string, fn func(Value) error) 
 	}
 	if err := d.Rewind(); err != nil {
 		return err
+	}
+	if path == "$" {
+		t, err := d.Root().Type()
+		if err != nil {
+			return err
+		}
+		if t != TypeObject && t != TypeArray {
+			return staticError(sjerr.CodeScalarDocumentAsValue)
+		}
 	}
 	return d.Root().ForEachAtPathWithWildcard(path, fn)
 }
