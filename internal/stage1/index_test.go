@@ -366,5 +366,74 @@ func FuzzScanIndexes(f *testing.F) {
 			t.Skip()
 		}
 		compareScanWithReference(t, input)
+		if _, saw, err := stage1.ScanIndexesWithBackslash(input, len(input), nil); err == nil {
+			if want := slices.Contains(input, byte('\\')); saw != want {
+				t.Fatalf("sawBackslash=%v, want %v for %q", saw, want, input)
+			}
+		}
 	})
+}
+
+func TestScanIndexesWithBackslash(t *testing.T) {
+	longPlain := `{"a":"` + strings.Repeat("x", 60) + `"}`
+	longEscaped := `{"a":"` + strings.Repeat("x", 60) + `\n"}`
+	tests := []struct {
+		name       string
+		input      []byte
+		wantSaw    bool
+		wantCode   sj.Code
+		wantOffset int64
+	}{
+		{name: "empty", input: []byte(""), wantSaw: false, wantCode: sj.CodeOK, wantOffset: 0},
+		{
+			name:     "plain",
+			input:    []byte(`{"a":"value","b":[1,2]}`),
+			wantSaw:  false,
+			wantCode: sj.CodeOK,
+		},
+		{name: "short escape", input: []byte(`{"a":"line\n"}`), wantSaw: true, wantCode: sj.CodeOK},
+		{name: "outside string", input: []byte(`123\456`), wantSaw: true, wantCode: sj.CodeOK},
+		{name: "long plain block", input: []byte(longPlain), wantSaw: false, wantCode: sj.CodeOK},
+		{name: "long escape block", input: []byte(longEscaped), wantSaw: true, wantCode: sj.CodeOK},
+		{
+			name:     "nonascii fallback",
+			input:    []byte(`{"a":"é","b":"value"}`),
+			wantSaw:  false,
+			wantCode: sj.CodeOK,
+		},
+		{
+			name:     "nonascii escape",
+			input:    []byte(`{"a":"é","b":"\n"}`),
+			wantSaw:  true,
+			wantCode: sj.CodeOK,
+		},
+		{name: "unclosed escaped prefix", input: []byte(`"abc\`), wantSaw: true,
+			wantCode: sj.CodeUnclosedString, wantOffset: 5},
+		{name: "control before backslash", input: []byte{'"', 0x01, '\\', '"'},
+			wantSaw: false, wantCode: sj.CodeUnescapedChars, wantOffset: 1},
+		{name: "backslash before control", input: []byte{'[', '1', ',', '\\', ' ', 0x01, ']'},
+			wantSaw: true, wantCode: sj.CodeTape, wantOffset: 5},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			idx, saw, err := stage1.ScanIndexesWithBackslash(tt.input, len(tt.input), nil)
+			if saw != tt.wantSaw {
+				t.Fatalf("sawBackslash=%v, want %v", saw, tt.wantSaw)
+			}
+			if sj.CodeOf(err) != tt.wantCode {
+				t.Fatalf("error=%v, want code %v", err, tt.wantCode)
+			}
+			if tt.wantCode != sj.CodeOK {
+				typed, ok := errors.AsType[*sjerr.Error](err)
+				if !ok || typed.Offset != tt.wantOffset {
+					t.Fatalf("error offset=%v, want %d", err, tt.wantOffset)
+				}
+			}
+			plainIdx, plainErr := stage1.ScanIndexes(tt.input, len(tt.input), nil)
+			if sj.CodeOf(plainErr) != sj.CodeOf(err) || !slices.Equal(idx, plainIdx) {
+				t.Fatalf("ScanIndexes mismatch: idx=%v err=%v vs idx=%v err=%v",
+					idx, err, plainIdx, plainErr)
+			}
+		})
+	}
 }

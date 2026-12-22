@@ -30,10 +30,6 @@ func containsBackslash(b []byte) bool {
 	return bytes.IndexByte(b, '\\') >= 0
 }
 
-func copyString(b []byte) string {
-	return string(b)
-}
-
 func (v Value) stringBounds(pos int) (start, end int, err error) {
 	it := v.it
 	if pos+1 >= it.idxLen {
@@ -57,15 +53,15 @@ func (v Value) decodeStringToken(pos int) (string, error) {
 		return "", err
 	}
 	body := it.b[start+1 : end-1]
-	if !containsBackslash(body) {
-		return copyString(body), nil
+	if it.noBackslash || !containsBackslash(body) {
+		return it.copyString(body), nil
 	}
 	out, err := sjstrings.UnescapeString(it.b, start, end, it.scratch[:0])
 	it.scratch = out
 	if err != nil {
 		return "", publicError(err)
 	}
-	return copyString(out), nil
+	return it.copyString(out), nil
 }
 
 func (v Value) decodeStringTokenBytes(pos int) ([]byte, error) {
@@ -78,7 +74,7 @@ func (v Value) decodeStringTokenBytes(pos int) ([]byte, error) {
 		return nil, err
 	}
 	body := it.b[start+1 : end-1]
-	if len(body) == 0 || !containsBackslash(body) {
+	if len(body) == 0 || it.noBackslash || !containsBackslash(body) {
 		return body, nil
 	}
 	baseScratch := len(it.viewScratch)
@@ -90,7 +86,8 @@ func (v Value) decodeStringTokenBytes(pos int) ([]byte, error) {
 	return out[baseScratch:], nil
 }
 
-// String returns the value as a string.
+// String returns the value as an owned string that remains valid after the
+// input or document is reused.
 func (v Value) String() (string, error) {
 	if v.it == nil || uint(v.start) >= uint(v.it.idxLen) || v.it.byteAt(v.start) != '"' {
 		return "", staticError(sjerr.CodeIncorrectType)
@@ -104,7 +101,8 @@ func (v Value) String() (string, error) {
 }
 
 // StringBytes returns the decoded string bytes without copying. The result
-// borrows the document input or a per-document decode buffer.
+// borrows the document input or a per-document decode buffer and stays valid
+// until the document or parser is reused or a later decode grows that buffer.
 func (v Value) StringBytes() ([]byte, error) {
 	if v.it == nil || uint(v.start) >= uint(v.it.idxLen) || v.it.byteAt(v.start) != '"' {
 		return nil, staticError(sjerr.CodeIncorrectType)

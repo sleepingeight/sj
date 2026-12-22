@@ -55,7 +55,7 @@ var valueTypes = func() (t [256]Type) {
 // RawString is a raw JSON string token, including its surrounding quotes.
 type RawString []byte
 
-// String returns the raw token as a string.
+// String returns an owned string copy of the raw token.
 func (r RawString) String() string { return string(r) }
 
 // Value is a handle to one value in an on-demand document. It is a cursor
@@ -108,7 +108,7 @@ type Field struct {
 // Value returns the member value.
 func (f Field) Value() Value { return f.Val }
 
-// RawToken returns the raw key token including quotes.
+// RawToken returns the raw key token including quotes. It borrows the document input.
 func (f Field) RawToken() []byte { return []byte(f.Key) }
 
 // EscapedKey returns the raw key content without surrounding quotes.

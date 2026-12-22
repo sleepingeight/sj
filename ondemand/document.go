@@ -2,8 +2,12 @@ package ondemand
 
 import "github.com/sleepingeight/sj/internal/sjerr"
 
-// Document is a lazy on-demand document. Its root value is consumed in
-// order, matching the upstream cursor semantics.
+// Document is a lazy on-demand document. Its root value is consumed in order,
+// matching the upstream cursor semantics. Keep the document and any borrowed
+// input alive while using its values. A parser-owned document is invalidated by
+// later parser calls; a document parsed with IterateIntoPadded stays valid until
+// it is reused or its caller-owned input is changed. Owned strings returned by
+// value accessors remain valid after reuse; byte slices borrow document storage.
 type Document struct{ v Value }
 
 // Root returns the root value.
@@ -44,7 +48,7 @@ func (d *Document) rootScalarDone() error {
 	return nil
 }
 
-// String returns the root string value.
+// String returns the root string value as an owned string.
 func (d *Document) String() (string, error) {
 	v, err := d.Root().String()
 	if err != nil {

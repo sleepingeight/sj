@@ -26,6 +26,9 @@ type iterator struct {
 	pos         int
 	scratch     []byte
 	viewScratch []byte
+	arenaFree   []byte
+	arenaSize   int
+	noBackslash bool
 	cache       [2]objectCursorSlot
 	objectPos   *objectCursorTable
 	safeState   uint8
@@ -36,6 +39,57 @@ type iterator struct {
 func (it *iterator) isDead() bool { return it.maxDepth&depthDead != 0 }
 
 func (it *iterator) markDead() { it.maxDepth |= depthDead }
+
+// copyString returns an owned copy of b using the iterator's bump arena.
+// Small string results in one document share a few blocks instead of one heap
+// allocation each; bytes larger than the arena limit are copied directly. The
+// first string uses a direct copy so single-string documents do not allocate a
+// block. The arena is kept across documents so previously returned strings
+// remain valid after parser reuse.
+func (it *iterator) copyString(b []byte) string {
+	n := len(b)
+	if n == 0 {
+		return ""
+	}
+	if it == nil {
+		return string(b)
+	}
+	if it.arenaSize == 0 {
+		it.arenaSize = 1
+		return string(b)
+	}
+	if n > 4096 {
+		return string(b)
+	}
+	if len(it.arenaFree) < n {
+		size := it.arenaSize
+		if size <= 1 {
+			size = 64
+		}
+		for size < n {
+			size <<= 1
+		}
+		block := make([]byte, size)
+		it.arenaFree = block
+		if size < 8192 {
+			size <<= 1
+		}
+		it.arenaSize = size
+	}
+	if n <= 8 && len(it.arenaFree) >= 8 && cap(b) >= 8 {
+		w := *(*uint64)(unsafe.Pointer(unsafe.SliceData(b)))
+		mask := ^uint64(0) >> (64 - 8*uint(n))
+		dst := unsafe.Pointer(&it.arenaFree[0])
+		*(*uint64)(dst) = w & mask
+		buf := it.arenaFree[:n]
+		it.arenaFree = it.arenaFree[n:]
+		return unsafe.String(&buf[0], n)
+	}
+	buf := it.arenaFree[:n]
+	it.arenaFree = it.arenaFree[n:]
+	copy(buf, b)
+	return unsafe.String(&buf[0], n)
+}
 
 // count returns the number of structural index entries that belong to the
 // document, excluding the two trailing sentinels.
@@ -81,6 +135,7 @@ func (it *iterator) reset(b []byte, n int, idx []uint32, maxDepth uint32) {
 	it.safeState = 0
 	it.lastEndKey = 0
 	it.lastEndPos = 0
+	it.noBackslash = false
 }
 
 var skipDelta = func() (t [256]int8) {

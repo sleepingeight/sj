@@ -1,22 +1,24 @@
 package ondemand
 
-// UnescapedKey returns the decoded key string.
+// UnescapedKey returns the decoded key as an owned string that remains valid
+// after the input or document is reused.
 func (f Field) UnescapedKey() (string, error) {
 	if key := f.Key; len(key) >= 2 {
 		body := key[1 : len(key)-1]
-		if !containsBackslash(body) {
-			return copyString(body), nil
+		if (f.Val.it != nil && f.Val.it.noBackslash) || !containsBackslash(body) {
+			return f.Val.it.copyString(body), nil
 		}
 	}
 	return f.Val.decodeStringToken(f.keyPos())
 }
 
 // UnescapedKeyBytes returns the decoded key bytes without copying. The result
-// borrows the document input or a per-document decode buffer.
+// borrows the document input or a per-document decode buffer and stays valid
+// until the document or parser is reused or a later decode grows that buffer.
 func (f Field) UnescapedKeyBytes() ([]byte, error) {
 	if key := f.Key; len(key) >= 2 {
 		body := key[1 : len(key)-1]
-		if len(body) == 0 || !containsBackslash(body) {
+		if len(body) == 0 || (f.Val.it != nil && f.Val.it.noBackslash) || !containsBackslash(body) {
 			return body, nil
 		}
 	}

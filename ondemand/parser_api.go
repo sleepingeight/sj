@@ -154,7 +154,7 @@ func (p *Parser) scanPaddedInto(
 	indexes []uint32,
 	allowIncomplete bool,
 ) ([]uint32, error) {
-	idx, err := stage1.ScanIndexes(b, n, indexes[:0])
+	idx, sawBackslash, err := stage1.ScanIndexesWithBackslash(b, n, indexes[:0])
 	if err != nil {
 		if !allowIncomplete || sj.CodeOf(err) != sj.CodeUnclosedString || len(idx) == 0 {
 			return idx, publicError(err)
@@ -174,6 +174,7 @@ func (p *Parser) scanPaddedInto(
 	}
 	md := min(p.MaxNestingDepth(), int(depthMask))
 	it.reset(b, n, idx, uint32(md))
+	it.noBackslash = !sawBackslash
 	setDocumentRoot(doc, it)
 	return idx, nil
 }
@@ -203,6 +204,75 @@ func (p *Parser) IteratePadded(b []byte) (*Document, error) {
 		return nil, err
 	}
 	return p.iterateViewPadded(b, n, false)
+}
+
+// IterateInto is Iterate into caller-reused document storage. Previously
+// obtained values from doc are invalidated. A nil document uses the parser's
+// own document storage. The document borrows the parser's padded input buffer,
+// which later copy-in parser calls overwrite and a stage-1 failure may
+// overwrite. On a capacity error the previous document is left unchanged.
+func (p *Parser) IterateInto(doc *Document, b []byte) (*Document, error) {
+	if doc == nil {
+		return p.Iterate(b)
+	}
+	b, n := removeUTF8BOM(b, len(b))
+	if err := p.prepareCapacity(n); err != nil {
+		return nil, err
+	}
+	padded, n := padInputContent(p.padded, b)
+	storePaddedSlice(&p.padded, padded)
+	return p.iterateIntoDocument(doc, padded, n)
+}
+
+// IterateIntoPadded is IterateInto for a padded buffer, like IteratePadded.
+// The document borrows b, which must remain unchanged while the document is
+// used. Capacity, padding, and stage-1 failures leave the previous document
+// unchanged.
+func (p *Parser) IterateIntoPadded(doc *Document, b []byte) (*Document, error) {
+	if doc == nil {
+		return p.IteratePadded(b)
+	}
+	if len(b) < sj.Padding {
+		return nil, staticError(sjerr.CodeInsufficientPadding)
+	}
+	b, n := removeUTF8BOM(b, len(b)-sj.Padding)
+	if err := p.prepareCapacity(n); err != nil {
+		return nil, err
+	}
+	return p.iterateIntoDocument(doc, b, n)
+}
+
+func (p *Parser) iterateIntoDocument(doc *Document, b []byte, n int) (*Document, error) {
+	newDoc := doc.v.it == nil
+	var it *iterator
+	var target *Document
+	if newDoc {
+		it = new(iterator)
+		target = &Document{v: Value{it: it, start: 0}}
+	} else {
+		it = doc.v.it
+		target = doc
+	}
+	oldIdx := it.idx
+	scratch := p.indexes
+	if len(oldIdx) > 0 && unsafe.SliceData(scratch) == unsafe.SliceData(oldIdx) {
+		// A previous parser-owned document shares this index backing.
+		// Scan into fresh storage so a failure cannot corrupt it.
+		scratch = nil
+	}
+	idx, err := p.scanPaddedInto(b, n, target, it, scratch, false)
+	if err != nil {
+		storeIndexSlice(&p.indexes, idx)
+		return nil, err
+	}
+	if newDoc {
+		doc.v = target.v
+	}
+	// Give the new index buffer to the document and recycle its previous
+	// buffer as parser scratch. A later failed padded parse then cannot
+	// overwrite the last successful document's indexes.
+	p.indexes = oldIdx
+	return doc, nil
 }
 
 // IterateView parses a view without copying it. The view must have sufficient

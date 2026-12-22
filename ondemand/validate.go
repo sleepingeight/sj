@@ -74,6 +74,9 @@ func (c *validator) stringToken(pos int) error {
 	if start < 0 || end > it.n || start >= end {
 		return errAt(sjerr.CodeTape, int64(start))
 	}
+	if it.noBackslash {
+		return nil
+	}
 	return validateEscapedString(it.b, start, end)
 }
 

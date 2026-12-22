@@ -18,8 +18,19 @@ import (
 //
 // ScanIndexes requires 0 <= n <= len(b). Bytes beyond b[:n] are ignored.
 func ScanIndexes(b []byte, n int, indexes []uint32) ([]uint32, error) {
+	idx, _, err := ScanIndexesWithBackslash(b, n, indexes)
+	return idx, err
+}
+
+// ScanIndexesWithBackslash is ScanIndexes and also reports whether it saw a
+// backslash byte. On success the boolean reports whether b[:n] contains a
+// backslash. On an error it reflects only the scanned prefix. The hint lets
+// string accessors skip per-string escape scans on documents that cannot
+// contain escapes.
+func ScanIndexesWithBackslash(b []byte, n int, indexes []uint32) ([]uint32, bool, error) {
 	b = b[:n]
 	idx := indexes[:0]
+	sawBackslash := false
 
 	// Small ASCII inputs are cheaper to scan byte by byte. If a non-ASCII
 	// byte appears, restart through the block path.
@@ -34,10 +45,13 @@ func ScanIndexes(b []byte, n int, indexes []uint32) ([]uint32, error) {
 				fallback = true
 				break
 			}
+			if c == '\\' {
+				sawBackslash = true
+			}
 			if inString {
 				if c < 0x20 {
 					idx = append(idx, local[:m]...)
-					return idx, sjerr.At(sjerr.CodeUnescapedChars, int64(off))
+					return idx, sawBackslash, sjerr.At(sjerr.CodeUnescapedChars, int64(off))
 				}
 				if escaped {
 					escaped = false
@@ -68,7 +82,7 @@ func ScanIndexes(b []byte, n int, indexes []uint32) ([]uint32, error) {
 				prevScalar = false
 			case c < 0x20:
 				idx = append(idx, local[:m]...)
-				return idx, sjerr.At(sjerr.CodeTape, int64(off))
+				return idx, sawBackslash, sjerr.At(sjerr.CodeTape, int64(off))
 			default:
 				if !prevScalar {
 					local[m] = uint32(off)
@@ -80,13 +94,15 @@ func ScanIndexes(b []byte, n int, indexes []uint32) ([]uint32, error) {
 		if !fallback {
 			idx = append(idx, local[:m]...)
 			if inString {
-				return idx, sjerr.At(sjerr.CodeUnclosedString, int64(n))
+				return idx, sawBackslash, sjerr.At(sjerr.CodeUnclosedString, int64(n))
 			}
 			idx = append(idx, uint32(n), uint32(n))
-			return idx, nil
+			return idx, sawBackslash, nil
 		}
 	}
 
+	// The block path rescans from the beginning after a non-ASCII fallback.
+	sawBackslash = false
 	inString, escaped, prevScalar := false, false, false
 	nb := (n + 63) / 64
 	for blk := range nb {
@@ -111,6 +127,9 @@ func ScanIndexes(b []byte, n int, indexes []uint32) ([]uint32, error) {
 		whitespace := m.Whitespace & validMask
 		operators := m.Operators & validMask
 		controls := m.Controls & validMask
+		if backslashes != 0 {
+			sawBackslash = true
+		}
 
 		incomingEscape := uint64(0)
 		if escaped {
@@ -159,7 +178,7 @@ func ScanIndexes(b []byte, n int, indexes []uint32) ([]uint32, error) {
 				if insideBefore&(uint64(1)<<uint(bad)) != 0 {
 					code = sjerr.CodeUnescapedChars
 				}
-				return idx, sjerr.At(code, int64(base+bad))
+				return idx, sawBackslash, sjerr.At(code, int64(base+bad))
 			}
 
 			for toEmit != 0 {
@@ -200,7 +219,7 @@ func ScanIndexes(b []byte, n int, indexes []uint32) ([]uint32, error) {
 				if inString {
 					if ctrl != 0 {
 						bad := pos + bits.TrailingZeros8(ctrl)
-						return idx, sjerr.At(sjerr.CodeUnescapedChars, int64(bad))
+						return idx, sawBackslash, sjerr.At(sjerr.CodeUnescapedChars, int64(bad))
 					}
 					escaped = false
 					continue
@@ -237,7 +256,7 @@ func ScanIndexes(b []byte, n int, indexes []uint32) ([]uint32, error) {
 				c := b[off]
 				if inString {
 					if c < 0x20 {
-						return idx, sjerr.At(sjerr.CodeUnescapedChars, int64(off))
+						return idx, sawBackslash, sjerr.At(sjerr.CodeUnescapedChars, int64(off))
 					}
 					if escaped {
 						escaped = false
@@ -264,7 +283,7 @@ func ScanIndexes(b []byte, n int, indexes []uint32) ([]uint32, error) {
 					idx = append(idx, uint32(off))
 					prevScalar = false
 				case c < 0x20:
-					return idx, sjerr.At(sjerr.CodeTape, int64(off))
+					return idx, sawBackslash, sjerr.At(sjerr.CodeTape, int64(off))
 				default:
 					if !prevScalar {
 						idx = append(idx, uint32(off))
@@ -276,8 +295,8 @@ func ScanIndexes(b []byte, n int, indexes []uint32) ([]uint32, error) {
 	}
 
 	if inString {
-		return idx, sjerr.At(sjerr.CodeUnclosedString, int64(n))
+		return idx, sawBackslash, sjerr.At(sjerr.CodeUnclosedString, int64(n))
 	}
 	idx = append(idx, uint32(n), uint32(n))
-	return idx, nil
+	return idx, sawBackslash, nil
 }

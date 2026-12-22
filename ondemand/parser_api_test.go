@@ -928,3 +928,29 @@ func TestIterateAllowIncompleteEmptyAndFatalState(t *testing.T) {
 		t.Fatalf("Rewind after fatal validation=%v, want tape", err)
 	}
 }
+
+func TestIterateIntoNilDocumentDelegates(t *testing.T) {
+	var p ondemand.Parser
+	doc, err := p.IterateInto(nil, []byte(`{"v":4}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, err := doc.FindField("v")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := v.Int64(); err != nil || n != 4 {
+		t.Fatalf("nil IterateInto v=%d, %v", n, err)
+	}
+	doc, err = p.IterateIntoPadded(nil, sj.Pad(`{"v":5}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, err = doc.FindField("v")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := v.Int64(); err != nil || n != 5 {
+		t.Fatalf("nil IterateIntoPadded v=%d, %v", n, err)
+	}
+}
