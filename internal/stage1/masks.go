@@ -22,17 +22,10 @@ func CtrlMaskBytes(word uint64) uint64 {
 	return ^(((v & swar7f) + swar7f) | v) & swarHighs
 }
 
-// swarBackslashOnes is loaded through a variable so the compiler does not
-// rematerialize the unencodable 64-bit immediate at every inline call.
-var swarBackslashOnes = uint64(0x5c5c5c5c5c5c5c5c)
-
-// HasEscapeWord returns a nonzero value when any byte lane of word is '"',
-// '\\', or a control byte below 0x20.
+// HasEscapeWord returns 0x80 in each byte lane of word that is '"', '\\', or
+// a control byte below 0x20.
 func HasEscapeWord(word uint64) uint64 {
-	q := word ^ (swarOnes * '"')
-	b := word ^ swarBackslashOnes
-	ctrl := word - swarOnes*0x20
-	return (((q - swarOnes) & ^q) | ((b - swarOnes) & ^b) | (ctrl & ^word)) & swarHighs
+	return EqMaskBytes(word, '"') | EqMaskBytes(word, '\\') | CtrlMaskBytes(word)
 }
 
 // GatherBits packs a 0x80-per-lane mask into an 8-bit value, with bit i

@@ -3,6 +3,8 @@
 package builder
 
 import (
+	"slices"
+
 	"github.com/sleepingeight/sj"
 )
 
@@ -40,6 +42,17 @@ func (b *Builder) Reset() {
 	b.stack = b.stack[:0]
 	b.depth = 0
 	b.err = nil
+}
+
+// growBuf reserves n more bytes in b.buf. It is kept out of line so the
+// hot append paths do not inline slice growth. A fresh builder reserves 1024
+// bytes and later growth doubles capacity, following C++ string_builder.
+//
+//go:noinline
+func (b *Builder) growBuf(n int) {
+	need := len(b.buf) + n
+	target := max(cap(b.buf)*2, 1024, need)
+	b.buf = slices.Grow(b.buf, target-len(b.buf))
 }
 
 func (b *Builder) fail() {
@@ -143,8 +156,8 @@ func (b *Builder) Bytes() ([]byte, error) {
 	return b.buf, nil
 }
 
-// String returns the written JSON as a string. It returns the same errors as
-// Bytes.
+// String returns a copy of the written JSON as a string. It returns the same
+// errors as Bytes.
 func (b *Builder) String() (string, error) {
 	bs, err := b.Bytes()
 	if err != nil {
