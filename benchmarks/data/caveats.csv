@@ -1,0 +1,249 @@
+go_name,caveat_class,reason
+BenchmarkArrayIterationTraversalBufferedReverse/0/0,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalBufferedReverse/0/1,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalBufferedReverse/0/2,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalBufferedReverse/0/3,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalBufferedReverse/0/4,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalBufferedReverse/0/5,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalBufferedReverse/0/6,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalBufferedReverse/1/0,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalBufferedReverse/1/1,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalBufferedReverse/1/2,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalBufferedReverse/1/3,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalBufferedReverse/1/4,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalBufferedReverse/1/5,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalBufferedReverse/1/6,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalBufferedReverse/16/0,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalBufferedReverse/16/1,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalBufferedReverse/16/2,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalBufferedReverse/16/3,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalBufferedReverse/16/4,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalBufferedReverse/16/5,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalBufferedReverse/16/6,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalBufferedReverse/2/0,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalBufferedReverse/2/1,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalBufferedReverse/2/2,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalBufferedReverse/2/3,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalBufferedReverse/2/4,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalBufferedReverse/2/5,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalBufferedReverse/2/6,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalBufferedReverse/4/0,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalBufferedReverse/4/1,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalBufferedReverse/4/2,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalBufferedReverse/4/3,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalBufferedReverse/4/4,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalBufferedReverse/4/5,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalBufferedReverse/4/6,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalBufferedReverse/8/0,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalBufferedReverse/8/1,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalBufferedReverse/8/2,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalBufferedReverse/8/3,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalBufferedReverse/8/4,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalBufferedReverse/8/5,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalBufferedReverse/8/6,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalForward/0/0,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalForward/0/1,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalForward/0/2,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalForward/0/3,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalForward/0/4,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalForward/0/5,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalForward/0/6,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalForward/1/0,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalForward/1/1,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalForward/1/2,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalForward/1/3,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalForward/1/4,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalForward/1/5,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalForward/1/6,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalForward/16/0,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalForward/16/1,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalForward/16/2,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalForward/16/3,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalForward/16/4,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalForward/16/5,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalForward/16/6,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalForward/2/0,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalForward/2/1,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalForward/2/2,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalForward/2/3,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalForward/2/4,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalForward/2/5,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalForward/2/6,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalForward/4/0,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalForward/4/1,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalForward/4/2,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalForward/4/3,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalForward/4/4,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalForward/4/5,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalForward/4/6,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalForward/8/0,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalForward/8/1,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalForward/8/2,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalForward/8/3,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalForward/8/4,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalForward/8/5,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalForward/8/6,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalReverse/0/0,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalReverse/0/1,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalReverse/0/2,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalReverse/0/3,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalReverse/0/4,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalReverse/0/5,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalReverse/0/6,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalReverse/1/0,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalReverse/1/1,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalReverse/1/2,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalReverse/1/3,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalReverse/1/4,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalReverse/1/5,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalReverse/1/6,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalReverse/16/0,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalReverse/16/1,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalReverse/16/2,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalReverse/16/3,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalReverse/16/4,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalReverse/16/5,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalReverse/16/6,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalReverse/2/0,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalReverse/2/1,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalReverse/2/2,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalReverse/2/3,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalReverse/2/4,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalReverse/2/5,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalReverse/2/6,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalReverse/4/0,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalReverse/4/1,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalReverse/4/2,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalReverse/4/3,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalReverse/4/4,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalReverse/4/5,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalReverse/4/6,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalReverse/8/0,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalReverse/8/1,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalReverse/8/2,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalReverse/8/3,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalReverse/8/4,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalReverse/8/5,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkArrayIterationTraversalReverse/8/6,caveat_tiny_loop_floor,"array sizes 0-16 are dominated by the Go b.Loop/call floor and GC write-barrier setup, not traversal throughput"
+BenchmarkConstCharPtrShortBuilderFresh1000,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkConstCharPtrShortBuilderFresh100000,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkConstCharPtrShortBuilderFresh16,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkConstCharPtrShortToJsonFresh1000,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkConstCharPtrShortToJsonFresh100000,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkConstCharPtrShortToJsonFresh16,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkDoublePricesBuilderFresh1000,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkDoublePricesBuilderFresh100000,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkDoublePricesBuilderFresh16,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkDoublePricesToJsonFresh1000,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkDoublePricesToJsonFresh100000,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkDoublePricesToJsonFresh16,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkDoubleRandomBuilderFresh1000,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkDoubleRandomBuilderFresh100000,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkDoubleRandomBuilderFresh16,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkDoubleRandomToJsonFresh1000,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkDoubleRandomToJsonFresh100000,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkDoubleRandomToJsonFresh16,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkFloatPricesBuilderFresh1000,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkFloatPricesBuilderFresh100000,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkFloatPricesBuilderFresh16,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkFloatPricesToJsonFresh1000,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkFloatPricesToJsonFresh100000,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkFloatPricesToJsonFresh16,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkInt32MixedBuilderFresh1000,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkInt32MixedBuilderFresh100000,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkInt32MixedBuilderFresh16,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkInt32MixedToJsonFresh1000,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkInt32MixedToJsonFresh100000,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkInt32MixedToJsonFresh16,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkInt32SmallBuilderFresh1000,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkInt32SmallBuilderFresh100000,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkInt32SmallBuilderFresh16,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkInt32SmallToJsonFresh1000,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkInt32SmallToJsonFresh100000,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkInt32SmallToJsonFresh16,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkInt64MixedBuilderFresh1000,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkInt64MixedBuilderFresh100000,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkInt64MixedBuilderFresh16,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkInt64MixedToJsonFresh1000,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkInt64MixedToJsonFresh100000,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkInt64MixedToJsonFresh16,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkInt64SmallBuilderFresh1000,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkInt64SmallBuilderFresh100000,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkInt64SmallBuilderFresh16,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkInt64SmallToJsonFresh1000,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkInt64SmallToJsonFresh100000,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkInt64SmallToJsonFresh16,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkString16B10pctEscapedBuilderFresh1000,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkString16B10pctEscapedBuilderFresh100000,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkString16B10pctEscapedBuilderFresh16,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkString16B10pctEscapedToJsonFresh1000,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkString16B10pctEscapedToJsonFresh100000,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkString16B10pctEscapedToJsonFresh16,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkString400BBuilderFresh1000,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkString400BBuilderFresh100000,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkString400BBuilderFresh16,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkString400BToJsonFresh1000,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkString400BToJsonFresh100000,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkString400BToJsonFresh16,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkString64BBuilderFresh1000,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkString64BBuilderFresh100000,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkString64BBuilderFresh16,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkString64BToJsonFresh1000,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkString64BToJsonFresh100000,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkString64BToJsonFresh16,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkStringShortBuilderFresh1000,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkStringShortBuilderFresh100000,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkStringShortBuilderFresh16,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkStringShortToJsonFresh1000,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkStringShortToJsonFresh100000,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkStringShortToJsonFresh16,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkStringViewShortBuilderFresh1000,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkStringViewShortBuilderFresh100000,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkStringViewShortBuilderFresh16,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkStringViewShortToJsonFresh1000,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkStringViewShortToJsonFresh100000,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkStringViewShortToJsonFresh16,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkUint16MixedBuilderFresh1000,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkUint16MixedBuilderFresh100000,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkUint16MixedBuilderFresh16,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkUint16MixedToJsonFresh1000,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkUint16MixedToJsonFresh100000,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkUint16MixedToJsonFresh16,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkUint16SmallBuilderFresh1000,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkUint16SmallBuilderFresh100000,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkUint16SmallBuilderFresh16,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkUint16SmallToJsonFresh1000,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkUint16SmallToJsonFresh100000,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkUint16SmallToJsonFresh16,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkUint64MixedBuilderFresh1000,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkUint64MixedBuilderFresh100000,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkUint64MixedBuilderFresh16,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkUint64MixedToJsonFresh1000,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkUint64MixedToJsonFresh100000,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkUint64MixedToJsonFresh16,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkUint64SmallBuilderFresh1000,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkUint64SmallBuilderFresh100000,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkUint64SmallBuilderFresh16,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkUint64SmallToJsonFresh1000,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkUint64SmallToJsonFresh100000,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkUint64SmallToJsonFresh16,caveat_fresh_output_alloc,fresh-output mode allocates a new output slice every iteration; reuse rows are the actionable comparison
+BenchmarkAlternatingString,caveat_ownership_sso,Go owned string copy/GC vs C++ SSO/string_view (docs)
+BenchmarkFromString16B,caveat_ownership_sso,Go owned string copy/GC vs C++ SSO/string_view (docs)
+BenchmarkFromStringEscaped,caveat_ownership_sso,Go owned string copy/GC vs C++ SSO/string_view (docs)
+BenchmarkFromStringUtf8,caveat_ownership_sso,Go owned string copy/GC vs C++ SSO/string_view (docs)
+BenchmarkFromVectorString1000x8B,caveat_ownership_sso,Go owned string copy/GC vs C++ SSO/string_view (docs)
+BenchmarkFromVectorString100x400B,caveat_ownership_sso,Go owned string copy/GC vs C++ SSO/string_view (docs)
+BenchmarkFromVectorStringLateEscape,caveat_ownership_sso,Go owned string copy/GC vs C++ SSO/string_view (docs)
+BenchmarkFromVectorStringLateUtf8,caveat_ownership_sso,Go owned string copy/GC vs C++ SSO/string_view (docs)
+BenchmarkJson2msgpackSimdjsonDom,caveat_ownership_sso,Json2msgpack owned string/key copy (docs residual)
+BenchmarkJson2msgpackSimdjsonOndemand,caveat_ownership_sso,Json2msgpack owned string/key copy (docs residual)
+BenchmarkOndemandString16B,caveat_ownership_sso,Go owned string copy/GC vs C++ SSO/string_view (docs)
+BenchmarkOndemandStringEscaped,caveat_ownership_sso,Go owned string copy/GC vs C++ SSO/string_view (docs)
+BenchmarkOndemandStringUtf8,caveat_ownership_sso,Go owned string copy/GC vs C++ SSO/string_view (docs)
+BenchmarkString30000,caveat_ownership_sso,Go owned string copy/GC vs C++ SSO/string_view (docs)
+BenchmarkNumbersScan,caveat_benchmark_allocation,Go benchmark grows output slice each op (docs)
+BenchmarkNumbersSizeScan,caveat_benchmark_allocation,Go benchmark grows output slice each op (docs)
+BenchmarkNumbersTypeScan,caveat_benchmark_allocation,Go benchmark grows output slice each op (docs)
+BenchmarkNumbersTypeSizeScan,caveat_benchmark_allocation,Go benchmark grows output slice each op (docs)
+BenchmarkDOMParseTwitterPaddedReuse,caveat_supplemental_duplicate,supplemental existing Go test; canonical suite uses BenchmarkParseTwitter
+BenchmarkErrorCodeTwitterCount,excluded_cpp_hoisted,C++ 5.85ns likely hoisted; not a valid target
