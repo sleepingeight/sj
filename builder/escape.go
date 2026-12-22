@@ -905,3 +905,29 @@ func escapePlainRunPtr(src unsafe.Pointer, dst unsafe.Pointer, n int) int {
 func tryPlainLongArray(dst []byte, values []string, p int) ([]byte, bool) {
 	return appendPlainLongArray(dst, values, p)
 }
+
+// appendJSONString appends a quoted, escaped JSON string. Plain strings up
+// to 32 bytes use word-at-a-time detection and overlapping stores. Longer
+// strings use the escape kernel, and the escaped fallback is out of line.
+func appendJSONString(dst []byte, s []byte) []byte {
+	n := len(s)
+	if n == 0 {
+		return appendJSONStringEmpty(dst)
+	}
+	if n <= 32 {
+		if cap(dst)-len(dst) < n+2 {
+			dst = number.GrowBytes(dst, n+2)
+		}
+		m := len(dst)
+		dst = dst[:m+n+2]
+		base := unsafe.Pointer(unsafe.SliceData(dst))
+		if writePlainQuoted(unsafe.Add(base, m), unsafe.Pointer(unsafe.SliceData(s)), n) {
+			return dst
+		}
+		if n <= 16 {
+			return appendJSONStringEscapedShort(dst[:m], s)
+		}
+		return appendJSONStringLong(dst[:m], s)
+	}
+	return appendJSONStringLong(dst, s)
+}
