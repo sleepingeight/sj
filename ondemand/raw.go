@@ -175,3 +175,7 @@ func (d *Document) MarshalJSON() ([]byte, error) { return d.Root().RawJSON() }
 // RawJSONToken returns the root token bytes plus trailing whitespace up to
 // the next token. The result borrows document input.
 func (d *Document) RawJSONToken() ([]byte, error) { return d.Root().RawJSONToken() }
+
+func isJSONWhitespace(c byte) bool {
+	return c == ' ' || c == '\t' || c == '\n' || c == '\r'
+}

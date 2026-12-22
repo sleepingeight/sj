@@ -180,12 +180,12 @@ func TestFailedIndexedSplitClearsSharedDocuments(t *testing.T) {
 	if parser.streamShared == nil {
 		t.Fatal("failed stream did not return shared scratch")
 	}
-	for i, doc := range parser.streamShared.documents[:cap(parser.streamShared.documents)] {
+	for i, doc := range parser.streamShared.Documents[:cap(parser.streamShared.Documents)] {
 		if doc != nil {
 			t.Fatalf("shared documents[%d] retained caller input", i)
 		}
 	}
-	for i, doc := range parser.streamShared.fallbackDocs[:cap(parser.streamShared.fallbackDocs)] {
+	for i, doc := range parser.streamShared.FallbackDocs[:cap(parser.streamShared.FallbackDocs)] {
 		if doc != nil {
 			t.Fatalf("shared fallbackDocs[%d] retained caller input", i)
 		}
@@ -220,7 +220,7 @@ func TestStreamUTF8ErrorClearsParserDocument(t *testing.T) {
 	if _, err := lazy.Next(); sj.CodeOf(err) != sj.CodeUTF8 {
 		t.Fatalf("lazy invalid utf8 err = %v, want UTF8", err)
 	}
-	if lazy.lazy.fallback {
+	if lazy.lazy.Fallback {
 		t.Fatal("lazy invalid utf8 test used fallback instead of fast path")
 	}
 	if len(lazyParser.doc.tape) != 0 || len(lazyParser.doc.nums) != 0 ||

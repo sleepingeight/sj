@@ -38,18 +38,18 @@ func TestIndexedStreamSplitDifferential(t *testing.T) {
 		if !ok {
 			t.Fatalf("valid container stream fell back: %q", input)
 		}
-		if !reflect.DeepEqual(got.documents, oldDocs) ||
-			!reflect.DeepEqual(got.starts, oldStarts) ||
-			got.truncatedBytes != oldTruncated ||
-			!reflect.DeepEqual(got.indexes, oldIndexes) {
+		if !reflect.DeepEqual(got.Documents, oldDocs) ||
+			!reflect.DeepEqual(got.Starts, oldStarts) ||
+			got.TruncatedBytes != oldTruncated ||
+			!reflect.DeepEqual(got.Indexes, oldIndexes) {
 			t.Fatalf(
 				"input=%q: got docs=%q starts=%v truncated=%d indexes=%v, "+
 					"want docs=%q starts=%v truncated=%d indexes=%v",
 				input,
-				got.documents,
-				got.starts,
-				got.truncatedBytes,
-				got.indexes,
+				got.Documents,
+				got.Starts,
+				got.TruncatedBytes,
+				got.Indexes,
 				oldDocs,
 				oldStarts,
 				oldTruncated,
@@ -78,18 +78,18 @@ func TestIndexedStreamMalformedDifferential(t *testing.T) {
 		if !ok {
 			continue
 		}
-		if !reflect.DeepEqual(got.documents, oldDocs) ||
-			!reflect.DeepEqual(got.starts, oldStarts) ||
-			got.truncatedBytes != oldTruncated ||
-			!reflect.DeepEqual(got.indexes, oldIndexes) {
+		if !reflect.DeepEqual(got.Documents, oldDocs) ||
+			!reflect.DeepEqual(got.Starts, oldStarts) ||
+			got.TruncatedBytes != oldTruncated ||
+			!reflect.DeepEqual(got.Indexes, oldIndexes) {
 			t.Fatalf(
 				"input=%q: got docs=%q starts=%v truncated=%d indexes=%v, "+
 					"want docs=%q starts=%v truncated=%d indexes=%v",
 				input,
-				got.documents,
-				got.starts,
-				got.truncatedBytes,
-				got.indexes,
+				got.Documents,
+				got.Starts,
+				got.TruncatedBytes,
+				got.Indexes,
 				oldDocs,
 				oldStarts,
 				oldTruncated,

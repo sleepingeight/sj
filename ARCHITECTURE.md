@@ -11,6 +11,7 @@ keeps the public API split by the same high-level namespaces used upstream:
 | fractured JSON formatting | `fractured` |
 | error, padded input, validation, minify shared APIs | root `sj` package |
 | generic stage 1 and architecture kernels | `internal/stage1`, `internal/utf8`, `internal/strings`, `internal/number`, `internal/minify` |
+| shared DOM/On-Demand document-stream splitting and lazy scans | `internal/stream` |
 
 ## Package boundaries
 

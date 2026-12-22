@@ -20,7 +20,7 @@ sj/
 ├── ondemand/      # On-Demand parser, traversal, validation, typed decoding
 ├── builder/       # JSON builder and reflection-based marshalling
 ├── fractured/     # Fractured JSON pretty formatting
-├── internal/      # shared stage-1, UTF-8, number, string, and minify engines
+├── internal/      # shared stage-1, UTF-8, number, string, stream, and minify engines
 ├── benchmarks/    # Go benchmarks and parity tooling
 ├── examples/      # runnable examples
 └── docs/          # architecture and design documentation

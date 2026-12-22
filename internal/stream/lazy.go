@@ -1,4 +1,6 @@
-package dom
+// Package stream shares JSON document-stream splitting and lazy chunk scanning
+// between the dom and ondemand packages.
+package stream
 
 // Chunked lazy fast path for supported stream formats. It scans fixed-size
 // windows with stage 1, derives document boundaries from per-block brace
@@ -13,44 +15,49 @@ import (
 	"github.com/sleepingeight/sj/internal/stage1"
 )
 
+// Lazy chunk scanning thresholds.
 const (
-	streamLazyThreshold = 4096
-	streamChunkSize     = 1 << 20
+	LazyStreamThreshold = 4096
+	StreamChunkSize     = 1 << 20
 )
 
+// Lazy.LoadNext statuses.
 const (
-	lazyStatusEOF = iota
-	lazyStatusLoaded
-	lazyStatusFallback
+	LazyStatusEOF = iota
+	LazyStatusLoaded
+	LazyStatusFallback
 )
 
-type streamLazyDoc struct {
-	startRel   uint32
-	endRel     uint32
-	entryStart uint32
-	entryEnd   uint32
+// LazyDoc locates one document inside a scanned chunk.
+type LazyDoc struct {
+	StartRel   uint32
+	EndRel     uint32
+	EntryStart uint32
+	EntryEnd   uint32
 }
 
-type streamLazy struct {
-	format        StreamFormat
-	input         []byte
-	pos           int
-	chunkStart    int
-	hadDoc        bool
-	paired        []uint32
-	docs          []streamLazyDoc
-	docNext       int
-	checkUTF8     bool
-	fallback      bool
-	fallbackDoc   [][]byte
-	fallbackNext  int
-	truncated     int
-	done          bool
-	forceFallback bool
+// Lazy holds chunked stream-scanning state.
+type Lazy struct {
+	Format        Format
+	Input         []byte
+	Pos           int
+	ChunkStart    int
+	HadDoc        bool
+	Paired        []uint32
+	Docs          []LazyDoc
+	DocNext       int
+	CheckUTF8     bool
+	Fallback      bool
+	FallbackDoc   [][]byte
+	FallbackNext  int
+	Truncated     int
+	Done          bool
+	ForceFallback bool
 }
 
-func lazyStreamEligible(b []byte, format StreamFormat) bool {
-	if len(b) < streamLazyThreshold {
+// LazyStreamEligible reports whether input and format can use the lazy path.
+func LazyStreamEligible(b []byte, format Format) bool {
+	if len(b) < LazyStreamThreshold {
 		return false
 	}
 	if format != WhitespaceDelimited && format != NewlineDelimited && format != CommaDelimited {
@@ -62,8 +69,9 @@ func lazyStreamEligible(b []byte, format StreamFormat) bool {
 	return true
 }
 
-func newStreamLazy(b []byte, format StreamFormat) streamLazy {
-	return streamLazy{format: format, input: b}
+// NewLazy creates lazy scanner state for b and format.
+func NewLazy(b []byte, format Format) Lazy {
+	return Lazy{Format: format, Input: b}
 }
 
 func hasStreamNewline(sep []byte) bool {
@@ -76,49 +84,59 @@ func hasStreamNewline(sep []byte) bool {
 	return bytes.IndexByte(sep, '\n') >= 0
 }
 
-func (l *streamLazy) startFallback(sh *streamShared) int {
-	suffix := l.input[l.pos:]
+// StartFallback switches the remaining suffix to byte splitting.
+func (l *Lazy) StartFallback(sh *Shared) int {
+	suffix := l.Input[l.Pos:]
 	var docs [][]byte
 	var starts []int
 	var indexes []uint32
 	truncated := 0
-	if l.format == WhitespaceDelimited {
+	if l.Format == WhitespaceDelimited {
 		var docScratch [][]byte
 		var startScratch []int
 		var idxScratch []uint32
 		if sh != nil {
-			docScratch = sh.fallbackDocs
-			startScratch = sh.fallbackStarts
-			idxScratch = sh.fallbackIdx
+			docScratch = sh.FallbackDocs
+			startScratch = sh.FallbackStarts
+			idxScratch = sh.FallbackIdx
 		}
-		docs, starts = splitWhitespaceDocumentsInto(suffix, docScratch, startScratch, false)
-		docs, starts, truncated, indexes = truncateWhitespaceTailMode(
+		docs, starts = SplitWhitespaceDocumentsInto(suffix, docScratch, startScratch, false)
+		docs, starts, truncated, indexes = TruncateWhitespaceTailMode(
 			suffix, docs, starts, idxScratch, false,
 		)
 		if sh != nil {
-			sh.fallbackDocs = docs
-			sh.fallbackStarts = starts
-			sh.fallbackIdx = indexes
+			sh.FallbackDocs = docs
+			sh.FallbackStarts = starts
+			sh.FallbackIdx = indexes
 		}
 	} else {
 		var docScratch [][]byte
 		if sh != nil {
-			docScratch = sh.fallbackDocs
+			docScratch = sh.FallbackDocs
 		}
-		docs = splitStreamInto(suffix, l.format, docScratch)
+		docs = SplitStreamInto(suffix, l.Format, docScratch)
 		if sh != nil {
-			sh.fallbackDocs = docs
+			sh.FallbackDocs = docs
 		}
 	}
-	l.fallback = true
-	l.forceFallback = false
-	l.fallbackDoc = docs
-	l.fallbackNext = 0
-	l.docs = nil
-	l.docNext = 0
-	l.paired = nil
-	l.truncated = truncated
-	return lazyStatusFallback
+	l.Fallback = true
+	l.ForceFallback = false
+	l.FallbackDoc = docs
+	l.FallbackNext = 0
+	l.Docs = nil
+	l.DocNext = 0
+	l.Paired = nil
+	l.Truncated = truncated
+	return LazyStatusFallback
+}
+
+func isJSONSpaceOnly(b []byte) bool {
+	for _, c := range b {
+		if !isJSONWhitespace(c) {
+			return false
+		}
+	}
+	return true
 }
 
 func allStreamCommas(chunk []byte, idx []uint32, from, to int) bool {
@@ -138,8 +156,8 @@ func collectWhitespaceStreamDocs(
 	chunk []byte,
 	braces []uint64,
 	sc *stage1.StreamChunkScan,
-	docs []streamLazyDoc,
-) ([]streamLazyDoc, int, int) {
+	docs []LazyDoc,
+) ([]LazyDoc, int, int) {
 	var stack [256]byte
 	depth := 0
 	var top byte
@@ -187,11 +205,11 @@ func collectWhitespaceStreamDocs(
 		}
 		endRel := posRel + 1
 		docs = docs[:n+1]
-		docs[n] = streamLazyDoc{
-			startRel:   uint32(docStartRel),
-			endRel:     uint32(endRel),
-			entryStart: uint32(docEntryIdx),
-			entryEnd:   uint32(entryIdx + 1),
+		docs[n] = LazyDoc{
+			StartRel:   uint32(docStartRel),
+			EndRel:     uint32(endRel),
+			EntryStart: uint32(docEntryIdx),
+			EntryEnd:   uint32(entryIdx + 1),
 		}
 		prevEntryEnd = entryIdx + 1
 		lastDocEndRel = endRel
@@ -242,11 +260,11 @@ func collectWhitespaceStreamDocs(
 			}
 			endRel := posRel + 1
 			docs = docs[:n+1]
-			docs[n] = streamLazyDoc{
-				startRel:   uint32(docStartRel),
-				endRel:     uint32(endRel),
-				entryStart: uint32(docEntryIdx),
-				entryEnd:   uint32(entryIdx + 1),
+			docs[n] = LazyDoc{
+				StartRel:   uint32(docStartRel),
+				EndRel:     uint32(endRel),
+				EntryStart: uint32(docEntryIdx),
+				EntryEnd:   uint32(entryIdx + 1),
 			}
 			prevEntryEnd = entryIdx + 1
 			lastDocEndRel = endRel
@@ -260,11 +278,11 @@ func collectWhitespaceStreamDocs(
 // container in the window have a valid separator before the next token. The
 // check looks beyond the window so a separator that falls in a later chunk is
 // still required.
-func (l *streamLazy) validExplicitSeparatorAfter(start int) bool {
-	switch l.format {
+func (l *Lazy) validExplicitSeparatorAfter(start int) bool {
+	switch l.Format {
 	case NewlineDelimited:
-		for i := start; i < len(l.input); i++ {
-			c := l.input[i]
+		for i := start; i < len(l.Input); i++ {
+			c := l.Input[i]
 			switch c {
 			case '\n':
 				return true
@@ -276,8 +294,8 @@ func (l *streamLazy) validExplicitSeparatorAfter(start int) bool {
 		}
 		return true
 	case CommaDelimited:
-		for i := start; i < len(l.input); i++ {
-			c := l.input[i]
+		for i := start; i < len(l.Input); i++ {
+			c := l.Input[i]
 			switch {
 			case c == ',':
 				return true
@@ -293,72 +311,92 @@ func (l *streamLazy) validExplicitSeparatorAfter(start int) bool {
 	}
 }
 
-// loadNext scans the next window of complete documents into l.docs. It
-// returns lazyStatusEOF, lazyStatusLoaded, or lazyStatusFallback.
-func (l *streamLazy) loadNext(sh *streamShared) int {
+// LoadNext scans the next window of complete documents into l.Docs. It
+// returns LazyStatusEOF, LazyStatusLoaded, or LazyStatusFallback.
+func (l *Lazy) LoadNext(sh *Shared) int {
 	if sh == nil {
-		return l.startFallback(nil)
+		return l.StartFallback(nil)
 	}
-	if l.forceFallback {
-		l.forceFallback = false
-		return l.startFallback(sh)
+	if l.ForceFallback {
+		l.ForceFallback = false
+		return l.StartFallback(sh)
 	}
-	l.docs = l.docs[:0]
-	l.docNext = 0
-	if l.pos >= len(l.input) {
-		l.done = true
-		return lazyStatusEOF
+	l.Docs = l.Docs[:0]
+	l.DocNext = 0
+	if l.Pos >= len(l.Input) {
+		l.Done = true
+		return LazyStatusEOF
 	}
-	chunkStart := l.pos
-	end := min(chunkStart+streamChunkSize, len(l.input))
+	chunkStart := l.Pos
+	end := min(chunkStart+StreamChunkSize, len(l.Input))
 	if end-chunkStart < 64 {
-		return l.startFallback(sh)
+		return l.StartFallback(sh)
 	}
 	blocks := (end - chunkStart) / 64
 	needBraces := 2*blocks + 2
-	if cap(sh.chunkBraces) < needBraces {
-		sh.chunkBraces = make([]uint64, needBraces)
-	} else if len(sh.chunkBraces) < needBraces {
-		sh.chunkBraces = sh.chunkBraces[:needBraces]
+	if cap(sh.ChunkBraces) < needBraces {
+		sh.ChunkBraces = make([]uint64, needBraces)
+	} else if len(sh.ChunkBraces) < needBraces {
+		sh.ChunkBraces = sh.ChunkBraces[:needBraces]
 	}
 	idxCap := (end-chunkStart)/2 + 64
-	if cap(sh.chunkIdx) < idxCap {
-		sh.chunkIdx = make([]uint32, 0, idxCap)
+	if cap(sh.ChunkIdx) < idxCap {
+		sh.ChunkIdx = make([]uint32, 0, idxCap)
 	}
-	braces := sh.chunkBraces[:needBraces]
+	braces := sh.ChunkBraces[:needBraces]
 	var sc stage1.StreamChunkScan
-	stage1.ScanStreamChunk(l.input[chunkStart:end], sh.chunkIdx, braces, &sc)
-	sh.chunkIdx = sc.Indexes[:0]
+	stage1.ScanStreamChunk(l.Input[chunkStart:end], sh.ChunkIdx, braces, &sc)
+	sh.ChunkIdx = sc.Indexes[:0]
 	if !sc.OK || sc.PrefixLen+sc.Blocks*64 == 0 {
-		return l.startFallback(sh)
+		return l.StartFallback(sh)
 	}
-	docs := sh.chunkDocs[:0]
+	docs := sh.ChunkDocs[:0]
 	idx := sc.Indexes
-	chunk := l.input[chunkStart:end]
-	if l.format == WhitespaceDelimited {
+	chunk := l.Input[chunkStart:end]
+	if l.Format == WhitespaceDelimited {
 		var lastDocEndRel int
 		for {
 			var status int
 			docs, lastDocEndRel, status = collectWhitespaceStreamDocs(chunk, braces, &sc, docs)
 			if status == 2 {
-				docs = make([]streamLazyDoc, 0, max(cap(docs)*2, 64))
+				docs = make([]LazyDoc, 0, max(cap(docs)*2, 64))
 				continue
 			}
 			if status == 0 || len(docs) == 0 {
-				return l.startFallback(sh)
+				return l.StartFallback(sh)
 			}
 			break
 		}
-		l.checkUTF8 = sc.UTF8Err
-		l.paired = sc.Indexes
-		l.docs = docs
-		sh.chunkDocs = docs[:0]
-		l.chunkStart = chunkStart
-		l.pos = chunkStart + lastDocEndRel
-		l.hadDoc = true
-		return lazyStatusLoaded
+		tailStart := chunkStart + lastDocEndRel
+		if end == len(l.Input) && isJSONSpaceOnly(l.Input[tailStart:]) {
+			l.CheckUTF8 = sc.UTF8Err
+			l.Paired = sc.Indexes
+			l.Docs = docs
+			sh.ChunkDocs = docs[:0]
+			l.ChunkStart = chunkStart
+			l.Pos = len(l.Input)
+			l.HadDoc = true
+			return LazyStatusLoaded
+		}
+		if len(docs) < 2 {
+			l.Pos = chunkStart + int(docs[0].StartRel)
+			return l.StartFallback(sh)
+		}
+		// Hold back the final complete document so trailing bytes in the
+		// unscanned partial block can still truncate it, matching the byte
+		// splitter when the next window falls back.
+		held := docs[len(docs)-1]
+		docs = docs[:len(docs)-1]
+		l.CheckUTF8 = sc.UTF8Err
+		l.Paired = sc.Indexes
+		l.Docs = docs
+		sh.ChunkDocs = docs[:0]
+		l.ChunkStart = chunkStart
+		l.Pos = chunkStart + int(held.StartRel)
+		l.HadDoc = true
+		return LazyStatusLoaded
 	}
-	format := l.format
+	format := l.Format
 	firstDoc := true
 	prevEndRel := 0
 	prevEntryEnd := 0
@@ -416,7 +454,7 @@ func (l *streamLazy) loadNext(sh *streamShared) int {
 			valid = docEntryIdx == prevEntryEnd
 			if valid {
 				switch {
-				case firstDoc && l.hadDoc:
+				case firstDoc && l.HadDoc:
 					valid = hasStreamNewline(chunk[:docStartRel])
 				case !firstDoc:
 					valid = hasStreamNewline(chunk[prevEndRel:docStartRel])
@@ -424,7 +462,7 @@ func (l *streamLazy) loadNext(sh *streamShared) int {
 			}
 		case CommaDelimited:
 			switch {
-			case firstDoc && !l.hadDoc:
+			case firstDoc && !l.HadDoc:
 				valid = docEntryIdx == 0 || allStreamCommas(chunk, idx, 0, docEntryIdx)
 			case firstDoc:
 				valid = docEntryIdx != 0 && allStreamCommas(chunk, idx, 0, docEntryIdx)
@@ -440,11 +478,11 @@ func (l *streamLazy) loadNext(sh *streamShared) int {
 			anomaly = true
 			break
 		}
-		docs = append(docs, streamLazyDoc{
-			startRel:   uint32(docStartRel),
-			endRel:     uint32(endRel),
-			entryStart: uint32(docEntryIdx),
-			entryEnd:   uint32(entryIdx + 1),
+		docs = append(docs, LazyDoc{
+			StartRel:   uint32(docStartRel),
+			EndRel:     uint32(endRel),
+			EntryStart: uint32(docEntryIdx),
+			EntryEnd:   uint32(entryIdx + 1),
 		})
 		prevEndRel = endRel
 		prevEntryEnd = entryIdx + 1
@@ -500,7 +538,7 @@ func (l *streamLazy) loadNext(sh *streamShared) int {
 				valid = docEntryIdx == prevEntryEnd
 				if valid {
 					switch {
-					case firstDoc && l.hadDoc:
+					case firstDoc && l.HadDoc:
 						valid = hasStreamNewline(chunk[:docStartRel])
 					case !firstDoc:
 						valid = hasStreamNewline(chunk[prevEndRel:docStartRel])
@@ -508,7 +546,7 @@ func (l *streamLazy) loadNext(sh *streamShared) int {
 				}
 			case CommaDelimited:
 				switch {
-				case firstDoc && !l.hadDoc:
+				case firstDoc && !l.HadDoc:
 					valid = docEntryIdx == 0 || allStreamCommas(chunk, idx, 0, docEntryIdx)
 				case firstDoc:
 					valid = docEntryIdx != 0 && allStreamCommas(chunk, idx, 0, docEntryIdx)
@@ -524,11 +562,11 @@ func (l *streamLazy) loadNext(sh *streamShared) int {
 				anomaly = true
 				break
 			}
-			docs = append(docs, streamLazyDoc{
-				startRel:   uint32(docStartRel),
-				endRel:     uint32(endRel),
-				entryStart: uint32(docEntryIdx),
-				entryEnd:   uint32(entryIdx + 1),
+			docs = append(docs, LazyDoc{
+				StartRel:   uint32(docStartRel),
+				EndRel:     uint32(endRel),
+				EntryStart: uint32(docEntryIdx),
+				EntryEnd:   uint32(entryIdx + 1),
 			})
 			prevEndRel = endRel
 			prevEntryEnd = entryIdx + 1
@@ -539,37 +577,38 @@ func (l *streamLazy) loadNext(sh *streamShared) int {
 		entryBase += bits.OnesCount64(sm)
 	}
 	if anomaly || len(docs) == 0 {
-		return l.startFallback(sh)
+		return l.StartFallback(sh)
 	}
 	if (format == NewlineDelimited || format == CommaDelimited) &&
 		!l.validExplicitSeparatorAfter(chunkStart+lastDocEndRel) {
 		last := len(docs) - 1
-		lastStart := int(docs[last].startRel)
+		lastStart := int(docs[last].StartRel)
 		docs = docs[:last]
-		l.checkUTF8 = sc.UTF8Err
-		l.paired = sc.Indexes
-		l.docs = docs
-		sh.chunkDocs = docs[:0]
-		l.chunkStart = chunkStart
-		l.pos = chunkStart + lastStart
-		l.hadDoc = true
-		l.forceFallback = true
-		return lazyStatusLoaded
+		l.CheckUTF8 = sc.UTF8Err
+		l.Paired = sc.Indexes
+		l.Docs = docs
+		sh.ChunkDocs = docs[:0]
+		l.ChunkStart = chunkStart
+		l.Pos = chunkStart + lastStart
+		l.HadDoc = true
+		l.ForceFallback = true
+		return LazyStatusLoaded
 	}
 	// The fused stage-1 check validates this window. If it reports an
 	// error, docs in this window are checked one at a time during parsing,
 	// matching the per-document error behavior.
-	l.checkUTF8 = sc.UTF8Err
-	l.paired = sc.Indexes
-	l.docs = docs
-	sh.chunkDocs = docs[:0]
-	l.chunkStart = chunkStart
-	l.pos = chunkStart + lastDocEndRel
-	l.hadDoc = true
-	return lazyStatusLoaded
+	l.CheckUTF8 = sc.UTF8Err
+	l.Paired = sc.Indexes
+	l.Docs = docs
+	sh.ChunkDocs = docs[:0]
+	l.ChunkStart = chunkStart
+	l.Pos = chunkStart + lastDocEndRel
+	l.HadDoc = true
+	return LazyStatusLoaded
 }
 
-func effectiveDocLen(raw []byte) int {
+// EffectiveDocLen returns the document length excluding a leading BOM.
+func EffectiveDocLen(raw []byte) int {
 	n := len(raw)
 	if n >= 3 && raw[0] == 0xef && raw[1] == 0xbb && raw[2] == 0xbf {
 		return n - 3

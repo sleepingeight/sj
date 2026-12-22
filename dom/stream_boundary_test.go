@@ -70,7 +70,7 @@ func streamBoundaryAssertParts(
 		splitStreamParts(append([]byte(nil), input...), WhitespaceDelimited),
 	} {
 		if gotDocs := streamBoundaryDocsToStrings(
-			got.documents,
+			got.Documents,
 		); !reflect.DeepEqual(
 			gotDocs,
 			wantDocs,
@@ -78,19 +78,19 @@ func streamBoundaryAssertParts(
 			t.Fatalf("%s: input=%q documents=%q, want %q", name, input, gotDocs, wantDocs)
 		}
 		if gotStarts := streamBoundaryStartsCopy(
-			got.starts,
+			got.Starts,
 		); !reflect.DeepEqual(
 			gotStarts,
 			wantStarts,
 		) {
 			t.Fatalf("%s: input=%q starts=%v, want %v", name, input, gotStarts, wantStarts)
 		}
-		if got.truncatedBytes != wantTruncated {
+		if got.TruncatedBytes != wantTruncated {
 			t.Fatalf(
 				"%s: input=%q truncatedBytes=%d, want %d",
 				name,
 				input,
-				got.truncatedBytes,
+				got.TruncatedBytes,
 				wantTruncated,
 			)
 		}
@@ -271,20 +271,20 @@ func TestStreamBoundaryBOMAndWhitespace(t *testing.T) {
 	docs, starts, truncated, _ := truncateWhitespaceTail(input, docs, starts, nil)
 	got := splitStreamPartsReuse(input, StreamFormat(255), nil, nil)
 	if !reflect.DeepEqual(
-		streamBoundaryDocsToStrings(got.documents),
+		streamBoundaryDocsToStrings(got.Documents),
 		streamBoundaryDocsToStrings(docs),
 	) ||
 		!reflect.DeepEqual(
-			streamBoundaryStartsCopy(got.starts),
+			streamBoundaryStartsCopy(got.Starts),
 			streamBoundaryStartsCopy(starts),
 		) ||
-		got.truncatedBytes != truncated {
+		got.TruncatedBytes != truncated {
 		t.Fatalf(
 			"unknown format: documents=%q truncated=%d, want %q truncated=%d",
 			streamBoundaryDocsToStrings(
-				got.documents,
+				got.Documents,
 			),
-			got.truncatedBytes,
+			got.TruncatedBytes,
 			streamBoundaryDocsToStrings(docs),
 			truncated,
 		)
@@ -628,9 +628,9 @@ func TestStreamBoundaryScratchReuse(t *testing.T) {
 		input := []byte(in)
 		refDocs, refStarts, refTruncated := streamBoundaryReferenceParts(input)
 		got := splitStreamPartsReuse(input, WhitespaceDelimited, scratch, starts)
-		scratch, starts = got.indexes, got.starts
+		scratch, starts = got.Indexes, got.Starts
 		if gotDocs := streamBoundaryDocsToStrings(
-			got.documents,
+			got.Documents,
 		); !reflect.DeepEqual(
 			gotDocs,
 			refDocs,
@@ -638,24 +638,24 @@ func TestStreamBoundaryScratchReuse(t *testing.T) {
 			t.Fatalf("reuse %d: input=%q documents=%q, want %q", i, input, gotDocs, refDocs)
 		}
 		if gotStarts := streamBoundaryStartsCopy(
-			got.starts,
+			got.Starts,
 		); !reflect.DeepEqual(
 			gotStarts,
 			refStarts,
 		) {
 			t.Fatalf("reuse %d: input=%q starts=%v, want %v", i, input, gotStarts, refStarts)
 		}
-		if got.truncatedBytes != refTruncated {
+		if got.TruncatedBytes != refTruncated {
 			t.Fatalf(
 				"reuse %d: input=%q truncated=%d, want %d",
 				i,
 				input,
-				got.truncatedBytes,
+				got.TruncatedBytes,
 				refTruncated,
 			)
 		}
 		if i == 0 {
-			firstDocuments, firstWant = got.documents, refDocs
+			firstDocuments, firstWant = got.Documents, refDocs
 		} else if gotDocs := streamBoundaryDocsToStrings(firstDocuments); !reflect.DeepEqual(
 			gotDocs, firstWant,
 		) {

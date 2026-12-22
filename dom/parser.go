@@ -4,6 +4,8 @@ import (
 	"encoding/binary"
 	"math"
 
+	streampkg "github.com/sleepingeight/sj/internal/stream"
+
 	"github.com/sleepingeight/sj/internal/number"
 	"github.com/sleepingeight/sj/internal/sjerr"
 )
@@ -27,7 +29,7 @@ type Parser struct {
 	indexes       []uint32
 	doc           domStore
 	fileBuf       []byte
-	streamShared  *streamShared
+	streamShared  *streampkg.Shared
 	capacity      int
 	maxCapacity   int
 	// MaxDepth limits nesting depth. A nonpositive value selects the default.

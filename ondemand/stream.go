@@ -5,366 +5,445 @@ import (
 
 	"github.com/sleepingeight/sj"
 	"github.com/sleepingeight/sj/internal/sjerr"
-	"github.com/sleepingeight/sj/internal/stage1"
+	streampkg "github.com/sleepingeight/sj/internal/stream"
+	sjutf8 "github.com/sleepingeight/sj/internal/utf8"
 )
 
-// DocumentStream reads consecutive whitespace-delimited JSON documents from
-// one input slice. The zero value is an empty stream. Each call to Next reuses
-// the stream's document storage, so a returned Document and its values must be
-// consumed before the next call to Next.
+// DocumentStream reads consecutive JSON documents from one byte slice.
+// IterateMany copies the input into padded storage for parsing, while LoadMany
+// borrows the parser's reusable file buffer; Source borrows and reports slices
+// of the original input. Documents returned by Next reuse one document and
+// its iterator state, so a document and its values stay valid only until the
+// next call to Next or to the parser. The zero value is an empty stream.
 type DocumentStream struct {
 	parser         *Parser
 	parts          [][]byte
-	sourceCap      int
 	next           int
 	truncatedBytes int
-	failed         bool
-	indexes        []uint32
+	metadata       streampkg.Metadata
+	batchSize      int
+	batchChecked   bool
+	shared         *streampkg.Shared
+	scratch        *streampkg.Shared
+	utf8Valid      bool
+	lazy           streampkg.Lazy
+	lazyMode       bool
+	input          []byte
 	padded         []byte
+	indexes        []uint32
 	doc            documentState
 }
 
-// TruncatedBytes returns the number of trailing incomplete bytes omitted from
-// a whitespace-delimited stream. Read it after Next returns io.EOF.
+// CurrentIndex returns the current document's byte offset in the stream input,
+// including a document that failed to parse. Offsets exclude a leading BOM and
+// the outer brackets of a CommaDelimitedArray stream. After clean EOF it
+// returns the input length, or zero when no document was returned. Before the
+// first Next it returns zero.
+func (s *DocumentStream) CurrentIndex() int { return s.metadata.CurrentIndex() }
+
+// Source returns the original JSON bytes of the last document returned by
+// Next. On a document error it returns the remaining input. The result borrows
+// the stream input and must not be modified. Before the first Next it returns
+// nil. After clean EOF it is empty, except that a stream that yielded no
+// documents returns the whole input.
+func (s *DocumentStream) Source() []byte { return s.metadata.Source() }
+
+// TruncatedBytes returns the trailing incomplete bytes omitted from a
+// whitespace-delimited stream. Read it after Next returns io.EOF.
 func (s *DocumentStream) TruncatedBytes() int { return s.truncatedBytes }
 
-// IterateMany returns a stream over consecutive whitespace-delimited JSON
-// documents in b. The stream copies b into parser-independent padded storage,
-// so b may be reused after the call. Each call to Next reuses one document.
-func (p *Parser) IterateMany(b []byte) *DocumentStream {
-	documents, starts := splitWhitespaceDocuments(b, p.streamStarts[:0])
-	documents, starts, truncated, indexes := truncateWhitespaceTail(
-		b, documents, starts, p.streamIndexes[:0],
-	)
-	storeIndexSlice(&p.streamIndexes, indexes)
-	p.streamStarts = starts
-	padded, _ := padInputContent(nil, b)
-	return &DocumentStream{
-		parser:         p,
-		parts:          documents,
-		sourceCap:      cap(b),
-		truncatedBytes: truncated,
-		padded:         padded,
-	}
-}
+// SizeInBytes returns the input size in bytes, excluding a leading BOM and the
+// outer brackets of a CommaDelimitedArray stream. Bytes in the range
+// [SizeInBytes-TruncatedBytes, SizeInBytes) were not parsed.
+func (s *DocumentStream) SizeInBytes() int { return s.metadata.InputLen() }
 
 // Next parses the next document. It returns io.EOF when the stream is done.
 // After a document error, later calls return io.EOF.
 func (s *DocumentStream) Next() (*Document, error) {
-	if s.failed || s.next >= len(s.parts) {
+	if s.lazyMode {
+		if !s.lazy.Fallback {
+			docs := s.lazy.Docs
+			next := s.lazy.DocNext
+			if uint(next) < uint(len(docs)) {
+				return s.parseLazyDoc(docs, next)
+			}
+		}
+		return s.nextLazy()
+	}
+	if s.batchSize > 0 && !s.batchChecked {
+		s.batchChecked = true
+		if err := s.parser.prepareCapacity(s.batchSize); err != nil {
+			s.metadata.MarkFailed()
+			s.next = len(s.parts)
+			return nil, err
+		}
+	}
+	if s.next >= len(s.parts) {
+		s.metadata.Finish()
+		s.releaseShared()
 		return nil, io.EOF
 	}
 	raw := s.parts[s.next]
+	docIndex := s.next
 	s.next++
-	start := s.sourceCap - cap(raw)
 	rawLen := len(raw)
-	b := s.padded[start : start+rawLen+sj.Padding]
-	b, n := removeUTF8BOM(b, rawLen)
-	if err := s.parser.prepareCapacity(n); err != nil {
-		s.failed = true
-		return nil, err
+	if s.batchSize > 0 {
+		_, n := removeUTF8BOM(raw, rawLen)
+		if n > s.batchSize {
+			s.metadata.SetPart(raw, true)
+			s.next = len(s.parts)
+			return nil, staticError(sjerr.CodeCapacity)
+		}
 	}
-	idx, err := s.parser.scanPaddedInto(b, n, &s.doc.doc, &s.doc.it, s.indexes, false)
-	storeIndexSlice(&s.indexes, idx)
+	offset := cap(s.input) - cap(raw)
+	paddedDoc := s.padded[offset : offset+rawLen+sj.Padding]
+	var err error
+	if s.shared != nil && docIndex < len(s.shared.Ranges) {
+		err = s.parser.parseSharedPaddedInto(
+			&s.doc.doc, &s.doc.it, paddedDoc,
+			s.shared.Paired, s.shared.Ranges[docIndex], !s.utf8Valid,
+		)
+	} else {
+		b, n := removeUTF8BOM(paddedDoc, rawLen)
+		if capErr := s.parser.prepareCapacity(n); capErr != nil {
+			err = capErr
+		} else {
+			var idx []uint32
+			idx, err = s.parser.scanPaddedInto(b, n, &s.doc.doc, &s.doc.it, s.indexes, false)
+			storeIndexSlice(&s.indexes, idx)
+		}
+	}
+	s.metadata.SetPart(raw, err != nil)
 	if err != nil {
-		s.failed = true
+		s.next = len(s.parts)
 		return nil, err
 	}
 	return &s.doc.doc, nil
 }
 
-func isJSONWhitespace(c byte) bool {
-	return c == ' ' || c == '\t' || c == '\n' || c == '\r'
+func (s *DocumentStream) releaseShared() {
+	sh := s.shared
+	if sh == nil {
+		sh = s.scratch
+	}
+	if sh == nil {
+		return
+	}
+	sh.Paired = sh.Paired[:0]
+	sh.Ranges = sh.Ranges[:0]
+	clear(sh.Documents[:cap(sh.Documents)])
+	sh.Documents = sh.Documents[:0]
+	clear(sh.FallbackDocs[:cap(sh.FallbackDocs)])
+	sh.FallbackDocs = sh.FallbackDocs[:0]
+	clear(sh.ChunkDocs[:cap(sh.ChunkDocs)])
+	sh.ChunkDocs = sh.ChunkDocs[:0]
+	if s.parser.streamShared == nil {
+		s.parser.streamShared = sh
+	}
+	s.shared = nil
+	s.scratch = nil
 }
 
-// splitWhitespaceDocuments returns whitespace-delimited document slices and
-// their byte offsets for the stream splitter fallback path.
-func splitWhitespaceDocuments(input []byte, startScratch []int) ([][]byte, []int) {
-	if len(input) == 0 {
-		return nil, nil
-	}
-	startHint := min(len(input)/4+1, 64)
-	if cap(startScratch) < startHint {
-		startScratch = make([]int, 0, startHint)
-	}
-	docHint := min(cap(startScratch), 256)
-	if limit := len(input)/2 + 1; docHint > limit {
-		docHint = limit
-	}
-	documents := make([][]byte, 0, docHint)
-	starts := startScratch[:0]
-	_, n := removeUTF8BOM(input, len(input))
-	hasBOM := n != len(input)
-	for i := 0; i < len(input); {
-		for i < len(input) && isJSONWhitespace(input[i]) {
-			i++
+func (s *DocumentStream) nextLazy() (*Document, error) {
+	if s.batchSize > 0 && !s.batchChecked {
+		s.batchChecked = true
+		if err := s.parser.prepareCapacity(s.batchSize); err != nil {
+			s.metadata.MarkFailed()
+			s.lazy.Done = true
+			s.releaseShared()
+			return nil, err
 		}
-		if i == len(input) {
-			break
-		}
-		start := i
-		if start == 0 && hasBOM {
-			// Keep the BOM in the first slice so parsing strips it, but
-			// dispatch on the first real token byte.
-			i += 3
-			for i < len(input) && isJSONWhitespace(input[i]) {
-				i++
-			}
-			if i == len(input) {
-				documents = append(documents, input[start:i])
-				starts = append(starts, start)
-				return documents, starts
-			}
-		}
-		switch input[i] {
-		case '{', '[':
-			depth := 0
-			inString, escaped := false, false
-			for ; i < len(input); i++ {
-				c := input[i]
-				if inString {
-					switch {
-					case escaped:
-						escaped = false
-					case c == '\\':
-						escaped = true
-					case c == '"':
-						inString = false
-					}
-					continue
-				}
-				switch c {
-				case '"':
-					inString = true
-				case '{', '[':
-					depth++
-				case '}', ']':
-					depth--
-					if depth == 0 {
-						i++
-						documents = append(documents, input[start:i])
-						starts = append(starts, start)
-						goto nextDocument
-					}
-				}
-			}
-			documents = append(documents, input[start:])
-			starts = append(starts, start)
-			return documents, starts
-		case '"':
-			i++
-			escaped := false
-			for ; i < len(input); i++ {
-				c := input[i]
-				switch {
-				case escaped:
-					escaped = false
-				case c == '\\':
-					escaped = true
-				case c == '"':
-					i++
-					goto stringDone
-				}
-			}
-		stringDone:
-			documents = append(documents, input[start:i])
-			starts = append(starts, start)
-		default:
-			// A scalar token ends at whitespace or at a following container
-			// opener, which stage 1 indexes as a new document even without
-			// intervening whitespace.
-			for i < len(input) && !isJSONWhitespace(input[i]) &&
-				input[i] != '{' && input[i] != '[' {
-				i++
-			}
-			documents = append(documents, input[start:i])
-			starts = append(starts, start)
-		}
-	nextDocument:
 	}
-	return documents, starts
+	if s.lazy.Fallback {
+		if s.lazy.FallbackNext < len(s.lazy.FallbackDoc) {
+			raw := s.lazy.FallbackDoc[s.lazy.FallbackNext]
+			s.lazy.FallbackNext++
+			rawLen := len(raw)
+			startAbs := cap(s.lazy.Input) - cap(raw)
+			if s.batchSize > 0 && rawLen > s.batchSize &&
+				streampkg.EffectiveDocLen(raw) > s.batchSize {
+				s.metadata.SetLazyPart(startAbs, startAbs+rawLen, true)
+				s.lazy.FallbackNext = len(s.lazy.FallbackDoc)
+				return nil, staticError(sjerr.CodeCapacity)
+			}
+			paddedDoc := s.padded[startAbs : startAbs+rawLen+sj.Padding]
+			b, n := removeUTF8BOM(paddedDoc, rawLen)
+			if err := s.parser.prepareCapacity(n); err != nil {
+				s.metadata.SetLazyPart(startAbs, startAbs+rawLen, true)
+				s.lazy.FallbackNext = len(s.lazy.FallbackDoc)
+				return nil, err
+			}
+			idx, err := s.parser.scanPaddedInto(
+				b, n, &s.doc.doc, &s.doc.it, s.indexes, false,
+			)
+			storeIndexSlice(&s.indexes, idx)
+			s.metadata.SetLazyPart(startAbs, startAbs+rawLen, err != nil)
+			if err != nil {
+				s.lazy.FallbackNext = len(s.lazy.FallbackDoc)
+				return nil, err
+			}
+			return &s.doc.doc, nil
+		}
+		s.metadata.Finish()
+		s.releaseShared()
+		return nil, io.EOF
+	}
+	if s.lazy.Done {
+		s.metadata.Finish()
+		s.releaseShared()
+		return nil, io.EOF
+	}
+	status := s.lazy.LoadNext(s.shared)
+	if s.lazy.Fallback {
+		s.truncatedBytes = s.lazy.Truncated
+	}
+	if status == streampkg.LazyStatusEOF {
+		s.metadata.Finish()
+		s.releaseShared()
+		return nil, io.EOF
+	}
+	return s.Next()
 }
 
-// whitespaceStructuralIndexes returns the absolute offsets stage 1 indexes for
-// a whitespace-delimited stream, skipping a leading UTF-8 BOM. unclosedQuote is
-// the offset of an unterminated string's opening quote, or -1 when every string
-// closes.
-func whitespaceStructuralIndexes(
-	input []byte,
-	scratch []uint32,
-) ([]uint32, int) {
-	_, n := removeUTF8BOM(input, len(input))
-	offset := len(input) - n
-	indexes, err := stage1.ScanIndexes(input[offset:], n, scratch)
-	if err != nil && sjerr.CodeOf(err) != sjerr.CodeUnclosedString {
-		return whitespaceStructuralIndexesScalarMode(input, indexes, offset)
+func (s *DocumentStream) parseLazyDoc(
+	docs []streampkg.LazyDoc,
+	next int,
+) (*Document, error) {
+	d := &docs[next]
+	s.lazy.DocNext = next + 1
+	startAbs := s.lazy.ChunkStart + int(d.StartRel)
+	endAbs := s.lazy.ChunkStart + int(d.EndRel)
+	raw := s.lazy.Input[startAbs:endAbs]
+	if s.batchSize > 0 && len(raw) > s.batchSize &&
+		streampkg.EffectiveDocLen(raw) > s.batchSize {
+		return s.stopLazyDoc(startAbs, endAbs, staticError(sjerr.CodeCapacity))
 	}
-	if err == nil {
-		indexes = indexes[:len(indexes)-2]
-	}
-	out := indexes[:0]
-	inString, unclosedQuote := false, -1
-	for _, relative := range indexes {
-		pos := int(relative) + offset
-		if input[pos] == '"' {
-			if inString {
-				inString = false
-				unclosedQuote = -1
-				continue
-			}
-			// Stage 1 keeps a quote adjacent to a scalar in that scalar.
-			// The ordinary parser scanner treats it as a string start.
-			if pos > offset {
-				prev := input[pos-1]
-				if !isJSONWhitespace(prev) && prev != '{' && prev != '[' &&
-					prev != '}' && prev != ']' && prev != ',' &&
-					prev != ':' && prev != '"' {
-					return whitespaceStructuralIndexesScalarMode(input, indexes, offset)
-				}
-			}
-			inString = true
-			unclosedQuote = pos
+	n := len(raw)
+	if n > s.parser.capacity {
+		if err := s.parser.prepareCapacity(n); err != nil {
+			return s.stopLazyDoc(startAbs, endAbs, err)
 		}
-		out = append(out, uint32(pos))
 	}
-	return out, unclosedQuote
+	if s.lazy.CheckUTF8 && !sjutf8.Valid(raw) {
+		return s.stopLazyDoc(startAbs, endAbs, staticError(sjerr.CodeUTF8))
+	}
+	b := s.padded[startAbs : endAbs+sj.Padding]
+	idx := s.lazy.Paired[int(d.EntryStart):int(d.EntryEnd)]
+	md := min(s.parser.MaxNestingDepth(), int(depthMask))
+	s.doc.it.resetView(b, n, idx, d.StartRel, uint32(md))
+	setDocumentRoot(&s.doc.doc, &s.doc.it)
+	s.metadata.SetLazyPart(startAbs, endAbs, false)
+	return &s.doc.doc, nil
 }
 
-func whitespaceStructuralIndexesScalarMode(
-	input []byte,
-	scratch []uint32,
-	offset int,
-) (indexes []uint32, unclosedQuote int) {
-	indexes = scratch[:0]
-	unclosedQuote = -1
-	inString, escaped, prevScalar := false, false, false
-	quoteStart := -1
-	for i := offset; i < len(input); i++ {
-		c := input[i]
-		if inString {
-			if escaped {
-				escaped = false
-				continue
-			}
-			switch c {
-			case '\\':
-				escaped = true
-			case '"':
-				inString = false
-				prevScalar = false
-			}
-			continue
-		}
-		switch {
-		case c == '"':
-			if !prevScalar {
-				indexes = append(indexes, uint32(i))
-				inString = true
-				quoteStart = i
-			}
-		case isJSONWhitespace(c):
-			prevScalar = false
-		case c == '{' || c == '[' || c == '}' || c == ']' || c == ',' || c == ':':
-			indexes = append(indexes, uint32(i))
-			prevScalar = false
-		default:
-			if !prevScalar {
-				indexes = append(indexes, uint32(i))
-			}
-			prevScalar = true
-		}
-	}
-	if inString {
-		unclosedQuote = quoteStart
-	}
-	return indexes, unclosedQuote
+func (s *DocumentStream) stopLazyDoc(start, end int, err error) (*Document, error) {
+	s.metadata.SetLazyPart(start, end, true)
+	s.lazy.Docs = nil
+	s.lazy.DocNext = 0
+	s.lazy.Done = true
+	return nil, err
 }
 
-// findNextWhitespaceIndex scans structural indexes backward counting brackets
-// and returns how many leading indexes belong to complete documents. Partial
-// scalars at EOF contain no brackets and count as complete.
-func findNextWhitespaceIndex(input []byte, indexes []uint32) int {
-	if len(indexes) == 0 {
-		return 0
+// parseSharedPaddedInto parses one indexed stream document in place from the
+// stream's padded input copy using the retained paired structural indexes and
+// document base offset.
+func (p *Parser) parseSharedPaddedInto(
+	doc *Document,
+	it *iterator,
+	padded []byte,
+	paired []uint32,
+	r streampkg.DocRange,
+	checkUTF8 bool,
+) error {
+	b, n := removeUTF8BOM(padded, len(padded)-sj.Padding)
+	if err := p.prepareCapacity(n); err != nil {
+		return err
 	}
-	arrCnt, objCnt := 0, 0
-	for i := len(indexes) - 1; i > 0; i-- {
-		switch input[indexes[i]] {
-		case ':', ',':
-			continue
-		case '}':
-			objCnt--
-			continue
-		case ']':
-			arrCnt--
-			continue
-		case '{':
-			objCnt++
-		case '[':
-			arrCnt++
-		}
-		switch input[indexes[i-1]] {
-		case '{', '[', ':', ',':
-			continue
-		}
-		if arrCnt == 0 && objCnt == 0 {
-			return len(indexes)
-		}
-		return i
+	start, end := int(r.Start), int(r.End)
+	if start < 0 || end > len(paired) || start > end {
+		return staticError(sjerr.CodeTape)
 	}
-	switch input[indexes[0]] {
-	case '}':
-		objCnt--
-	case ']':
-		arrCnt--
-	case '{':
-		objCnt++
-	case '[':
-		arrCnt++
+	if checkUTF8 && !sjutf8.Valid(b[:n]) {
+		return staticError(sjerr.CodeUTF8)
 	}
-	if arrCnt == 0 && objCnt == 0 {
-		return len(indexes)
-	}
-	return 0
+	md := min(p.MaxNestingDepth(), int(depthMask))
+	it.resetView(b, n, paired[start:end], r.Base, uint32(md))
+	setDocumentRoot(doc, it)
+	return nil
 }
 
-// truncateWhitespaceTail drops a trailing incomplete container or unclosed
-// string, keeps only documents ending at or before the first dropped
-// structural, and reports the number of dropped bytes.
-func truncateWhitespaceTail(
-	input []byte,
-	documents [][]byte,
-	starts []int,
-	scratch []uint32,
-) ([][]byte, []int, int, []uint32) {
-	indexes, unclosedQuote := whitespaceStructuralIndexes(input, scratch)
-	if unclosedQuote >= 0 {
-		indexes = indexes[:len(indexes)-1]
+// IterateMany returns a stream over consecutive whitespace-delimited JSON
+// documents in b. The stream copies input bytes into parser-independent padded
+// storage so b may be reused after the call. Each call to Next reuses one
+// document.
+func (p *Parser) IterateMany(b []byte) *DocumentStream {
+	return p.iterateMany(b, WhitespaceDelimited, 0)
+}
+
+// IterateManyWithFormat returns a stream over consecutive JSON documents in b
+// using the selected stream format.
+func (p *Parser) IterateManyWithFormat(b []byte, format StreamFormat) *DocumentStream {
+	return p.iterateMany(b, format, 0)
+}
+
+// IterateManyWithBatchSize is IterateMany with an explicit batch window. The
+// window is clamped up to MinimalBatchSize. The parser prepares capacity for
+// it on the first Next, and a document larger than the window reports
+// CodeCapacity when iteration reaches it.
+func (p *Parser) IterateManyWithBatchSize(b []byte, batchSize int) *DocumentStream {
+	return p.iterateMany(b, WhitespaceDelimited, streampkg.ClampBatchSize(batchSize))
+}
+
+// IterateManyWithFormatAndBatchSize combines IterateManyWithFormat and
+// IterateManyWithBatchSize.
+func (p *Parser) IterateManyWithFormatAndBatchSize(
+	b []byte,
+	format StreamFormat,
+	batchSize int,
+) *DocumentStream {
+	return p.iterateMany(b, format, streampkg.ClampBatchSize(batchSize))
+}
+
+// LoadMany reads path and returns a stream over its whitespace-delimited JSON
+// documents. The stream borrows the parser's reusable file buffer for parsing
+// and Source; the next Load or LoadMany call on the same parser overwrites it.
+func (p *Parser) LoadMany(path string) (*DocumentStream, error) {
+	return p.LoadManyWithFormat(path, WhitespaceDelimited)
+}
+
+// LoadManyWithFormat reads path and returns a stream with the selected format.
+func (p *Parser) LoadManyWithFormat(path string, format StreamFormat) (*DocumentStream, error) {
+	return p.loadMany(path, format, 0)
+}
+
+// LoadManyWithBatchSize is LoadMany with an explicit batch window.
+func (p *Parser) LoadManyWithBatchSize(path string, batchSize int) (*DocumentStream, error) {
+	return p.loadMany(path, WhitespaceDelimited, streampkg.ClampBatchSize(batchSize))
+}
+
+// LoadManyWithFormatAndBatchSize combines LoadManyWithFormat and
+// LoadManyWithBatchSize.
+func (p *Parser) LoadManyWithFormatAndBatchSize(
+	path string,
+	format StreamFormat,
+	batchSize int,
+) (*DocumentStream, error) {
+	return p.loadMany(path, format, streampkg.ClampBatchSize(batchSize))
+}
+
+func (p *Parser) loadMany(
+	path string,
+	format StreamFormat,
+	batchSize int,
+) (*DocumentStream, error) {
+	input, err := p.loadFile(path)
+	if err != nil {
+		return nil, err
 	}
-	if len(indexes) == 0 {
-		if unclosedQuote < 0 {
-			return nil, nil, 0, indexes
+	return p.iterateManyPadded(
+		input[:len(input)-sj.Padding], input, format, batchSize,
+	), nil
+}
+
+func (p *Parser) iterateMany(b []byte, format StreamFormat, batchSize int) *DocumentStream {
+	var padded []byte
+	if len(b) > 0 {
+		padded, _ = padInputContent(nil, b)
+	}
+	return p.iterateManyPadded(b, padded, format, batchSize)
+}
+
+func (p *Parser) iterateManyPadded(
+	b, padded []byte,
+	format StreamFormat,
+	batchSize int,
+) *DocumentStream {
+	sh := p.streamShared
+	p.streamShared = nil
+	if streampkg.LazyStreamEligible(b, format) {
+		if sh == nil {
+			sh = &streampkg.Shared{}
 		}
-		return nil, nil, len(input) - unclosedQuote, indexes
-	}
-	kept := findNextWhitespaceIndex(input, indexes)
-	truncStart, hasTruncation := 0, false
-	switch {
-	case kept < len(indexes):
-		truncStart, hasTruncation = int(indexes[kept]), true
-	case unclosedQuote >= 0:
-		truncStart, hasTruncation = unclosedQuote, true
-	}
-	if !hasTruncation {
-		return documents, starts, 0, indexes
-	}
-	keptDocuments := documents[:0]
-	keptStarts := starts[:0]
-	for k, doc := range documents {
-		if starts[k]+len(doc) <= truncStart {
-			keptDocuments = append(keptDocuments, doc)
-			keptStarts = append(keptStarts, starts[k])
+		stream := &DocumentStream{
+			parser:    p,
+			metadata:  streampkg.NewLazyMetadata(b, format),
+			shared:    sh,
+			batchSize: batchSize,
+			input:     b,
+			padded:    padded,
+			lazy:      streampkg.NewLazy(padded[:len(b)], format),
+			lazyMode:  true,
 		}
+		stream.doc.doc.v = Value{it: &stream.doc.it, start: 0}
+		return stream
 	}
-	return keptDocuments, keptStarts, len(input) - truncStart, indexes
+	if sh == nil {
+		sh = &streampkg.Shared{}
+	}
+	var parts streampkg.Parts
+	indexed := false
+	if format == WhitespaceDelimited || format > NewlineDelimited {
+		paired, ranges := sh.Paired, sh.Ranges
+		var ok bool
+		parts, paired, ranges, ok = streampkg.SplitIndexedContainerStreamForParser(
+			b,
+			paired,
+			p.streamStarts,
+			ranges,
+			sh.Documents,
+		)
+		if ok {
+			sh.Paired, sh.Ranges = paired, ranges
+			sh.Documents = parts.Documents
+			indexed = true
+		} else {
+			clear(sh.Documents[:cap(sh.Documents)])
+			sh.Documents = sh.Documents[:0]
+			documents, starts := streampkg.SplitWhitespaceDocumentsInto(
+				b, sh.Documents, p.streamStarts, true,
+			)
+			documents, starts, truncated, indexes := streampkg.TruncateWhitespaceTail(
+				b,
+				documents,
+				starts,
+				p.streamIndexes,
+			)
+			sh.Documents = documents
+			sh.Paired, sh.Ranges = paired, ranges
+			parts = streampkg.Parts{
+				Documents:      documents,
+				Starts:         starts,
+				TruncatedBytes: truncated,
+				Indexes:        indexes,
+			}
+		}
+	} else {
+		input, _ := removeUTF8BOM(b, len(b))
+		parts = streampkg.Parts{Documents: streampkg.SplitStreamInto(input, format, sh.Documents)}
+		sh.Documents = parts.Documents
+	}
+	if parts.Indexes != nil {
+		p.streamIndexes = parts.Indexes
+	}
+	p.streamStarts = parts.Starts
+	utf8Valid := true
+	if indexed {
+		utf8Valid = sjutf8.Valid(b)
+	}
+	stream := &DocumentStream{
+		parser:         p,
+		parts:          parts.Documents,
+		truncatedBytes: parts.TruncatedBytes,
+		metadata:       streampkg.NewMetadata(b, format),
+		batchSize:      batchSize,
+		input:          b,
+		padded:         padded,
+		utf8Valid:      utf8Valid,
+	}
+	if indexed {
+		stream.shared = sh
+	} else {
+		stream.scratch = sh
+	}
+	return stream
 }

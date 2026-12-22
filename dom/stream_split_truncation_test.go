@@ -87,26 +87,26 @@ func TestWhitespaceTruncationParts(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			parts := splitStreamParts([]byte(tt.input), WhitespaceDelimited)
-			got := make([]string, len(parts.documents))
-			for i, doc := range parts.documents {
+			got := make([]string, len(parts.Documents))
+			for i, doc := range parts.Documents {
 				got[i] = string(doc)
 			}
-			if len(parts.documents) == 0 && len(tt.documents) == 0 {
+			if len(parts.Documents) == 0 && len(tt.documents) == 0 {
 				// Both empty: lengths must match even if nil differs.
 			} else if !reflect.DeepEqual(got, tt.documents) {
 				t.Fatalf("documents=%q, want %q", got, tt.documents)
 			}
-			if len(parts.starts) != len(tt.starts) ||
-				(len(tt.starts) > 0 && !reflect.DeepEqual(parts.starts, tt.starts)) {
-				t.Fatalf("starts=%v, want %v", parts.starts, tt.starts)
+			if len(parts.Starts) != len(tt.starts) ||
+				(len(tt.starts) > 0 && !reflect.DeepEqual(parts.Starts, tt.starts)) {
+				t.Fatalf("starts=%v, want %v", parts.Starts, tt.starts)
 			}
-			if parts.truncatedBytes != tt.truncated {
-				t.Fatalf("truncatedBytes=%d, want %d", parts.truncatedBytes, tt.truncated)
+			if parts.TruncatedBytes != tt.truncated {
+				t.Fatalf("truncatedBytes=%d, want %d", parts.TruncatedBytes, tt.truncated)
 			}
-			if tt.truncated > 0 || len(parts.documents) == 0 {
+			if tt.truncated > 0 || len(parts.Documents) == 0 {
 				var dom Parser
 				domStream := dom.ParseMany([]byte(tt.input))
-				for range parts.documents {
+				for range parts.Documents {
 					if _, err := domStream.Next(); err != nil {
 						t.Fatalf("DOM Next: %v", err)
 					}
@@ -148,21 +148,21 @@ func TestWhitespaceScratchReuse(t *testing.T) {
 		}
 		want := splitStreamParts(input, WhitespaceDelimited)
 		got := splitStreamPartsReuse(input, WhitespaceDelimited, scratch, startScratch)
-		scratch = got.indexes
-		startScratch = got.starts
-		if got.truncatedBytes != want.truncatedBytes || len(got.documents) != len(want.documents) {
+		scratch = got.Indexes
+		startScratch = got.Starts
+		if got.TruncatedBytes != want.TruncatedBytes || len(got.Documents) != len(want.Documents) {
 			t.Fatalf(
 				"input=%q: reused docs=%d truncated=%d, fresh docs=%d truncated=%d",
 				input,
-				len(got.documents),
-				got.truncatedBytes,
-				len(want.documents),
-				want.truncatedBytes,
+				len(got.Documents),
+				got.TruncatedBytes,
+				len(want.Documents),
+				want.TruncatedBytes,
 			)
 		}
-		for i := range want.documents {
-			if string(got.documents[i]) != string(want.documents[i]) ||
-				got.starts[i] != want.starts[i] {
+		for i := range want.Documents {
+			if string(got.Documents[i]) != string(want.Documents[i]) ||
+				got.Starts[i] != want.Starts[i] {
 				t.Fatalf("input=%q: document %d differs", input, i)
 			}
 		}
@@ -195,13 +195,13 @@ func FuzzWhitespaceStructuralIndexes(f *testing.F) {
 // formats keep their documents and report zero truncated bytes here.
 func TestWhitespaceTruncationExplicitFormatsUntouched(t *testing.T) {
 	parts := splitStreamParts([]byte(`{"a":1},[1,2`), CommaDelimited)
-	if parts.truncatedBytes != 0 {
-		t.Fatalf("truncatedBytes=%d, want 0", parts.truncatedBytes)
+	if parts.TruncatedBytes != 0 {
+		t.Fatalf("truncatedBytes=%d, want 0", parts.TruncatedBytes)
 	}
-	if len(parts.documents) != 2 {
+	if len(parts.Documents) != 2 {
 		t.Fatalf(
 			"documents=%d, want 2 (incomplete tail kept for comma format)",
-			len(parts.documents),
+			len(parts.Documents),
 		)
 	}
 }
@@ -293,15 +293,15 @@ func TestExplicitStreamSplitForms(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			parts := splitStreamParts([]byte(tt.input), tt.format)
-			got := make([]string, len(parts.documents))
-			for i, doc := range parts.documents {
+			got := make([]string, len(parts.Documents))
+			for i, doc := range parts.Documents {
 				got[i] = string(doc)
 			}
 			if !reflect.DeepEqual(got, tt.want) {
 				t.Fatalf("documents = %q, want %q", got, tt.want)
 			}
-			if parts.truncatedBytes != 0 {
-				t.Fatalf("truncatedBytes = %d, want 0", parts.truncatedBytes)
+			if parts.TruncatedBytes != 0 {
+				t.Fatalf("truncatedBytes = %d, want 0", parts.TruncatedBytes)
 			}
 		})
 	}

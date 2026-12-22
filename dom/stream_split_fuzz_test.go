@@ -27,16 +27,16 @@ func FuzzCombinedStreamSplit(f *testing.F) {
 		docs, starts := splitWhitespaceDocuments(input, nil)
 		docs, starts, truncated, indexes := truncateWhitespaceTail(input, docs, starts, nil)
 		got := splitStreamParts(input, WhitespaceDelimited)
-		if len(got.documents) != len(docs) || len(got.starts) != len(starts) ||
-			got.truncatedBytes != truncated || len(got.indexes) != len(indexes) {
+		if len(got.Documents) != len(docs) || len(got.Starts) != len(starts) ||
+			got.TruncatedBytes != truncated || len(got.Indexes) != len(indexes) {
 			t.Fatalf(
 				"input=%q: docs=%q starts=%v truncated=%d indexes=%v, "+
 					"want docs=%q starts=%v truncated=%d indexes=%v",
 				input,
-				got.documents,
-				got.starts,
-				got.truncatedBytes,
-				got.indexes,
+				got.Documents,
+				got.Starts,
+				got.TruncatedBytes,
+				got.Indexes,
 				docs,
 				starts,
 				truncated,
@@ -44,11 +44,11 @@ func FuzzCombinedStreamSplit(f *testing.F) {
 			)
 		}
 		if len(docs) > 0 &&
-			(!reflect.DeepEqual(got.documents, docs) || !reflect.DeepEqual(got.starts, starts)) {
+			(!reflect.DeepEqual(got.Documents, docs) || !reflect.DeepEqual(got.Starts, starts)) {
 			t.Fatalf("input=%q: document boundaries differ", input)
 		}
-		if len(indexes) > 0 && !reflect.DeepEqual(got.indexes, indexes) {
-			t.Fatalf("input=%q: indexes=%v, want %v", input, got.indexes, indexes)
+		if len(indexes) > 0 && !reflect.DeepEqual(got.Indexes, indexes) {
+			t.Fatalf("input=%q: indexes=%v, want %v", input, got.Indexes, indexes)
 		}
 	})
 }

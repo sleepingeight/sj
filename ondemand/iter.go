@@ -138,6 +138,38 @@ func (it *iterator) reset(b []byte, n int, idx []uint32, maxDepth uint32) {
 	it.noBackslash = false
 }
 
+// resetView points the iterator at a zero-copy slice of a stream chunk's
+// structural indexes. base is the byte offset of the document start within
+// the chunk's scan origin.
+func (it *iterator) resetView(b []byte, n int, idx []uint32, base uint32, maxDepth uint32) {
+	if unsafe.SliceData(it.b) == unsafe.SliceData(b) {
+		*(*int)(unsafe.Add(unsafe.Pointer(&it.b), unsafe.Sizeof(uintptr(0)))) = len(b)
+	} else {
+		it.b = b
+	}
+	it.n = n
+	if unsafe.SliceData(it.idx) == unsafe.SliceData(idx) {
+		*(*int)(unsafe.Add(unsafe.Pointer(&it.idx), unsafe.Sizeof(uintptr(0)))) = len(idx)
+	} else {
+		it.idx = idx
+	}
+	it.idxLen = len(idx)
+	it.base = base
+	it.pos = 0
+	it.maxDepth = maxDepth
+	it.scratch = it.scratch[:0]
+	it.viewScratch = it.viewScratch[:0]
+	it.cache[0].key = 0
+	it.cache[1].key = 0
+	if it.objectPos != nil {
+		it.objectPos.reset()
+	}
+	it.safeState = 0
+	it.lastEndKey = 0
+	it.lastEndPos = 0
+	it.noBackslash = false
+}
+
 var skipDelta = func() (t [256]int8) {
 	t['{'] = 1
 	t['['] = 1

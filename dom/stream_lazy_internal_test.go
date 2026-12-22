@@ -77,7 +77,7 @@ func TestLazyStreamExplicitFormatsLarge(t *testing.T) {
 	}
 	for _, format := range []StreamFormat{CommaDelimited, NewlineDelimited} {
 		input := build(format)
-		expected := splitStreamParts(input, format).documents
+		expected := splitStreamParts(input, format).Documents
 		if len(expected) < 10000 {
 			t.Fatalf("format %v: split produced %d docs", format, len(expected))
 		}
@@ -210,7 +210,7 @@ func TestLazyExplicitSeparatorAfterLastDocument(t *testing.T) {
 	record := `{"id":123,"name":"aaaaaaaa","payload":"xxxxxxxxxxxxxxxx","flag":true}`
 	check := func(t *testing.T, name string, format StreamFormat, input []byte) {
 		t.Helper()
-		refDocs := splitStreamParts(input, format).documents
+		refDocs := splitStreamParts(input, format).Documents
 		want := streamBoundaryExpectedDOM(streamBoundaryDocsToStrings(refDocs))
 		var parser Parser
 		stream := parser.ParseManyWithFormat(input, format)
@@ -221,7 +221,7 @@ func TestLazyExplicitSeparatorAfterLastDocument(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s first document: %v", name, err)
 		}
-		if stream.lazy.fallback {
+		if stream.lazy.Fallback {
 			t.Fatalf("%s declined the lazy fast path", name)
 		}
 		rendered, err := el.MarshalJSON()
@@ -300,13 +300,13 @@ func TestLazyChunkBuffersScaleToWindow(t *testing.T) {
 		t.Fatal("lazy stream did not return shared scratch")
 	}
 	sh := parser.streamShared
-	if cap(sh.chunkIdx) >= streamChunkSize/2 {
+	if cap(sh.ChunkIdx) >= streamChunkSize/2 {
 		t.Fatalf("chunkIdx capacity = %d for %d-byte input, want scaled capacity",
-			cap(sh.chunkIdx), len(input))
+			cap(sh.ChunkIdx), len(input))
 	}
 	fullBraces := 2 * (streamChunkSize / 64)
-	if cap(sh.chunkBraces) >= fullBraces {
+	if cap(sh.ChunkBraces) >= fullBraces {
 		t.Fatalf("chunkBraces capacity = %d for %d-byte input, want scaled capacity",
-			cap(sh.chunkBraces), len(input))
+			cap(sh.ChunkBraces), len(input))
 	}
 }

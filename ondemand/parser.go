@@ -1,5 +1,7 @@
 package ondemand
 
+import streampkg "github.com/sleepingeight/sj/internal/stream"
+
 // Parser is the on-demand parser. It owns reusable scratch storage and is not
 // safe for concurrent use. The zero value is ready to use. Documents use a
 // single forward cursor and are consumed in order.
@@ -19,6 +21,7 @@ type Parser struct {
 	indexes       []uint32
 	streamIndexes []uint32
 	streamStarts  []int
+	streamShared  *streampkg.Shared
 	padded        []byte
 	fileBuf       []byte
 	capacity      int
