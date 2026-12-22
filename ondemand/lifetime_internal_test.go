@@ -251,3 +251,26 @@ func TestStringArenaReuseAllocations(t *testing.T) {
 		t.Fatalf("arena copy sink=%q", _arenaStringSink)
 	}
 }
+
+func TestRawJSONBorrowsDocumentInput(t *testing.T) {
+	var p Parser
+	padded := sj.Pad(`{"a":1}`)
+	doc, err := p.IteratePadded(padded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := doc.RawJSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if unsafe.SliceData(raw) != unsafe.SliceData(padded[:len(padded)-sj.Padding]) {
+		t.Fatal("RawJSON did not borrow the padded input")
+	}
+	tok, err := doc.RawJSONToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if unsafe.SliceData(tok) != unsafe.SliceData(raw) {
+		t.Fatal("RawJSONToken did not borrow the document input")
+	}
+}
