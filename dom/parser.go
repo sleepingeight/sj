@@ -39,6 +39,9 @@ type Parser struct {
 	spareTape      []uint64
 	spareNums      []uint64
 	spareStrs      []byte
+	asmSess        asmSession
+	asmStack       []uint64
+	asmEscs        []uint64
 }
 
 func (p *Parser) invalidateDoc() {

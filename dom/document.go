@@ -10,7 +10,7 @@ import (
 // tokens that cost five arena bytes each.
 func requiredCapacities(capacity int) (indexes, tape, nums, strs int) {
 	indexes = capacity + 2
-	tape = capacity + 3
+	tape = capacity + 4
 	nums = capacity/2 + 1
 	maxInt := int(^uint(0) >> 1)
 	if capacity/3 <= (maxInt-8)/5 {

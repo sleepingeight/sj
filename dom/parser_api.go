@@ -36,6 +36,30 @@ func (p *Parser) Allocate(capacity int, maxDepth int) {
 		}
 		p.doc.setStorage(p.doc.tape[:0], p.doc.nums[:0], p.doc.strs[:0])
 		p.capacity = max(p.capacity, capacity)
+		depth := p.MaxDepth
+		if maxDepth > 0 {
+			depth = maxDepth
+		}
+		stackCap := depth
+		if stackCap <= 0 {
+			stackCap = defaultMaxDepth
+		}
+		if stackCap > 65536 {
+			stackCap = 65536
+		}
+		if bound := capacity/2 + 2; bound < stackCap {
+			stackCap = bound
+		}
+		if stackCap < 1 {
+			stackCap = 1
+		}
+		if cap(p.asmStack) < 4*stackCap {
+			p.asmStack = make([]uint64, 4*stackCap)
+		}
+		scratchEntries := min(capacity+2, 4096)
+		if cap(p.asmEscs) < 3*scratchEntries {
+			p.asmEscs = make([]uint64, 3*scratchEntries)
+		}
 	}
 	if maxDepth > 0 {
 		p.MaxDepth = maxDepth

@@ -393,6 +393,13 @@ func (p *Parser) parseSharedChecked(
 	if checkUTF8 && !sjutf8.Valid(b[:n]) {
 		return Element{}, staticError(sjerr.CodeUTF8)
 	}
+	if el, handled, err := p.tryArchTapeView(b, n, idx, r.Base); handled {
+		if err != nil {
+			p.invalidateDoc()
+			return Element{}, err
+		}
+		return el, nil
+	}
 	tape := p.doc.tape[:0]
 	if cap(tape) < count+2 {
 		tape = make([]uint64, 0, count+2)
@@ -426,6 +433,13 @@ func (p *Parser) parseStreamView(
 	base uint32,
 ) (Element, error) {
 	p.invalidateDoc()
+	if el, handled, err := p.tryArchTapeView(raw, n, idx, base); handled {
+		if err != nil {
+			p.invalidateDoc()
+			return Element{}, err
+		}
+		return el, nil
+	}
 	tape := p.doc.tape[:0]
 	if cap(tape) < len(idx)+2 {
 		tape = make([]uint64, 0, len(idx)+2)
