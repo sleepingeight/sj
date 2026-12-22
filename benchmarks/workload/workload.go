@@ -1,5 +1,5 @@
 // Package workload provides deterministic JSON inputs and Go target types
-// shared by the sj benchmark suite and the optional old-port comparison.
+// shared by the sj benchmark suite.
 // Returned slices are cached and read-only.
 package workload
 

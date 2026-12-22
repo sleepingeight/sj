@@ -5,8 +5,7 @@
 - Measure the current `sj` public packages on realistic JSON shapes and
   workloads.
 - Compare `sj/dom`, `sj/ondemand`, `sj/builder`, `sj/fractured`, the stream
-  APIs, and shared primitives against the Go standard library and the old
-  `github.com/simdjson/simdjson-go` port.
+  APIs, and shared primitives against the Go standard library baselines.
 - Keep the suite deterministic, dependency-free for the root module, and
   runnable on both `darwin/arm64` and `amd64`.
 - Provide stable benchmark names and inputs for the Phase 5 ARM64 and x86
@@ -31,9 +30,6 @@
   elements, reused output buffers, and `encoding/json.Indent`.
 - `stream_core_bench_test.go` - NDJSON streams, minify, UTF-8 validation,
   malformed input, jsonchecker corpus, and optional real fixtures.
-- `oldport/oldport_bench_test.go` - build-tagged old-port comparison source.
-- `run-oldport.sh` - creates a temporary module with replace directives and
-  runs the old-port comparison without adding a dependency to the root module.
 
 ## Workloads
 
@@ -160,30 +156,6 @@ SJ_BENCH_JSONEXAMPLES=/path/to/simdjson/jsonexamples \
   go test ./benchmarks -run '^$' -bench 'BenchmarkFixtures/' -benchmem
 ```
 
-Old Go port comparison:
-
-```sh
-./benchmarks/run-oldport.sh -bench 'BenchmarkDOMCompare/Parse' -benchtime=100ms -count=1
-OLD_PORT_DIR=/path/to/simdjson-go-root \
-  ./benchmarks/run-oldport.sh -bench . -benchmem -benchtime=100ms -count=1
-```
-
-`run-oldport.sh` defaults `OLD_PORT_DIR` to `../simdjson/sj` relative to the
-repository root, which matches the local workspace. The script copies the
-build-tagged benchmark source into a temporary module. Its generated
-`go.mod` replaces both `github.com/sleepingeight/sj` and
-`github.com/simdjson/simdjson-go` with local directories. The root module
-therefore stays free of external dependencies, and `go test ./...` from the
-repository root does not compile the old-port source.
-
-The old-port harness compares DOM parse/copy/walk/serialize/field access,
-On-Demand iterate/validate/walk/field access, typed `From`/`Unmarshal`,
-builder manual/`Marshal`/`ToJSON`, fractured `JSONString`, stream ID reads,
-and core minify/UTF-8 validation. It does not yet compare typed `Get`,
-`FromPaddedWithParser`, `MarshalInto`, `ToJSONInto`, stream full-record
-decode, malformed inputs, corpus, or fixture runs. Use the root suite for
-those paths until the old-port rows are added.
-
 External C++ comparison:
 
 - Keep the `sj` module free of cgo. A C++ comparison is an external run
@@ -199,8 +171,6 @@ External C++ comparison:
 - Map C++ per-iteration timing and allocation counters to `ns/op`, `B/op`,
   and `allocs/op` conceptually. C++ Google Benchmark output uses different
   field names and defaults to multiple real-time iterations.
-- The old port has an optional cgo bridge in its own tree. Do not copy it
-  into `sj`.
 
 ## Metrics and methodology
 
@@ -226,7 +196,7 @@ External C++ comparison:
 - Run timing benchmarks on an idle machine. Use `-count=5` or more and
   `benchstat`; a single run is only a smoke check.
 - Record the Go version, OS, architecture, and CPU model with every shared
-  result. Keep old-port, stdlib, and C++ results in separate columns.
+  result. Keep stdlib and C++ results in separate columns.
 
 ## Architecture and kernel notes
 
@@ -264,13 +234,11 @@ External C++ comparison:
   `Get` exercise the general On-Demand decoder. Keep the three paths
   separate when interpreting results.
 - `DOM/Parse` uses `ParsePadded` with a reused parser. `DOM/ParseCopy` uses
-  `Parse` on an unpadded slice. Do not mix the two when comparing old-port
-  results.
+  `Parse` on an unpadded slice. Do not mix the two when comparing retired
+  implementations.
 - `BenchmarkCorpus` runs many tiny documents and includes per-call overhead.
   Use it for validation edge cases and regressions, not as a large-document
   throughput number.
-- The old port comparison depends on a local module checkout and its commit.
-  Record that commit with any old-port numbers.
 
 ## Expected baseline workflow
 
@@ -283,8 +251,6 @@ External C++ comparison:
 6. Check allocation regressions on reuse paths first, then throughput.
 7. If a new parser or workload is added, update the matrix tables in this
    file and the sanity tests in `fixtures_test.go`.
-8. When the old port is part of the question, run `run-oldport.sh` on the
-   same host with the same `-benchtime` and record the old-port commit.
 
 ## Smoke snapshot (not a regression gate)
 
