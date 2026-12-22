@@ -34,6 +34,9 @@ type iterator struct {
 	safeState   uint8
 	lastEndKey  uint32
 	lastEndPos  uint32
+	decodeCache *decodePlanStore
+	scalarKind  uint8
+	scalarVal   uint64
 }
 
 func (it *iterator) isDead() bool { return it.maxDepth&depthDead != 0 }
