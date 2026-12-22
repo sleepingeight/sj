@@ -30,6 +30,8 @@ func publicError(err error) error {
 	return err
 }
 
+var errIO = sj.ErrorAt(sj.CodeIO, -1)
+
 var staticErrors = func() [sjerr.CodeNumCodes]sj.Error {
 	var errs [sjerr.CodeNumCodes]sj.Error
 	for c := range int(sjerr.CodeNumCodes) {

@@ -1,6 +1,10 @@
 package ondemand
 
-import "github.com/sleepingeight/sj/internal/sjerr"
+import (
+	"unsafe"
+
+	"github.com/sleepingeight/sj/internal/sjerr"
+)
 
 const (
 	defaultMaxDepth = 1024
@@ -49,9 +53,20 @@ func (it *iterator) at(i int) int {
 func (it *iterator) byteAt(i int) byte { return it.b[it.at(i)] }
 
 func (it *iterator) reset(b []byte, n int, idx []uint32, maxDepth uint32) {
-	it.b = b
+	// Reused parser buffers keep the same backing arrays across documents.
+	// Update only the slice length in that case to avoid GC write barriers
+	// for unchanged pointer fields.
+	if unsafe.SliceData(it.b) == unsafe.SliceData(b) {
+		*(*int)(unsafe.Add(unsafe.Pointer(&it.b), unsafe.Sizeof(uintptr(0)))) = len(b)
+	} else {
+		it.b = b
+	}
 	it.n = n
-	it.idx = idx
+	if unsafe.SliceData(it.idx) == unsafe.SliceData(idx) {
+		*(*int)(unsafe.Add(unsafe.Pointer(&it.idx), unsafe.Sizeof(uintptr(0)))) = len(idx)
+	} else {
+		it.idx = idx
+	}
 	it.idxLen = len(idx) - 2
 	it.base = 0
 	it.pos = 0

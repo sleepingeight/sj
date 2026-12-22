@@ -230,3 +230,18 @@ func (d *Document) AtEnd() bool { return d.Root().AtEnd() }
 // Validate walks the whole document and validates grammar, escapes, and
 // nesting limits without consuming it.
 func (d *Document) Validate() error { return d.Root().Validate() }
+
+// documentState couples a parser-owned document with its iterator in one
+// allocation so values inside the document keep the iterator alive.
+type documentState struct {
+	doc Document
+	it  iterator
+}
+
+func setDocumentRoot(doc *Document, it *iterator) {
+	if doc.v.it != it {
+		doc.v = Value{it: it, start: 0}
+		return
+	}
+	doc.v.start = 0
+}
