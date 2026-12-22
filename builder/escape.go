@@ -467,3 +467,441 @@ func hexDigit(v byte) byte {
 	}
 	return 'a' + v - 10
 }
+
+// appendPlainShortOne tries to write a plain string of length <= 16 at
+// base+p and returns the new p when successful.
+func appendPlainShortOne(base unsafe.Pointer, p int, s string) (int, bool) {
+	l := len(s)
+	src := unsafe.Pointer(unsafe.StringData(s))
+	basep := unsafe.Add(base, p)
+	switch {
+	case l >= 8:
+		w0 := number.LoadLittle64(src)
+		w1 := number.LoadLittle64(unsafe.Add(src, l-8))
+		if stage1.HasEscapeWord(w0)|stage1.HasEscapeWord(w1) != 0 {
+			return p, false
+		}
+		*(*byte)(basep) = '"'
+		q := unsafe.Add(basep, 1)
+		number.PutLittle64(q, w0)
+		number.PutLittle64(unsafe.Add(q, l-8), w1)
+		*(*byte)(unsafe.Add(basep, l+1)) = '"'
+		return p + l + 2, true
+	case l >= 4:
+		l0 := number.LoadLittle32(src)
+		l1 := number.LoadLittle32(unsafe.Add(src, l-4))
+		w := uint64(l0) | uint64(l1)<<32
+		if stage1.HasEscapeWord(w) != 0 {
+			return p, false
+		}
+		*(*byte)(basep) = '"'
+		q := unsafe.Add(basep, 1)
+		number.PutLittle32(q, l0)
+		number.PutLittle32(unsafe.Add(q, l-4), l1)
+		*(*byte)(unsafe.Add(basep, l+1)) = '"'
+		return p + l + 2, true
+	default:
+		for k := range l {
+			c := *(*byte)(unsafe.Add(src, k))
+			if c == '"' || c == '\\' || c < 0x20 {
+				return p, false
+			}
+		}
+		*(*byte)(basep) = '"'
+		q := unsafe.Add(basep, 1)
+		for k := range l {
+			*(*byte)(unsafe.Add(q, k)) = *(*byte)(unsafe.Add(src, k))
+		}
+		*(*byte)(unsafe.Add(basep, l+1)) = '"'
+		return p + l + 2, true
+	}
+}
+
+// appendPlainShortArray writes an array of strings, each at most 32 bytes,
+// into the capacity reserved by appendJSONStringArray. Plain elements use
+// word-sized loads and stores. Elements with escapes take a scalar loop
+// drawing on the reserved escape allowance. It returns false if the spare
+// capacity or the allowance runs out, and the caller then uses the general
+// writer.
+func appendPlainShortArray(dst []byte, values []string, p, extra int) ([]byte, bool) {
+	base := unsafe.Pointer(unsafe.SliceData(dst))
+	startP := p
+	if len(values) == 0 {
+		*(*byte)(unsafe.Add(base, p)) = '['
+		*(*byte)(unsafe.Add(base, p+1)) = ']'
+		return dst[:p+2], true
+	}
+	for _, s := range values {
+		l := len(s)
+		*(*byte)(unsafe.Add(base, p)) = ','
+		p++
+		if l == 0 {
+			*(*byte)(unsafe.Add(base, p+0)) = '"'
+			*(*byte)(unsafe.Add(base, p+1)) = '"'
+			p += 2
+			continue
+		}
+		src := unsafe.Pointer(unsafe.StringData(s))
+		basep := unsafe.Add(base, p)
+		switch {
+		case l <= 16:
+			switch {
+			case l >= 8:
+				w0 := number.LoadLittle64(src)
+				w1 := number.LoadLittle64(unsafe.Add(src, l-8))
+				if stage1.HasEscapeWord(w0)|stage1.HasEscapeWord(w1) == 0 {
+					*(*byte)(basep) = '"'
+					q := unsafe.Add(basep, 1)
+					number.PutLittle64(q, w0)
+					number.PutLittle64(unsafe.Add(q, l-8), w1)
+					*(*byte)(unsafe.Add(basep, l+1)) = '"'
+					p += l + 2
+					continue
+				}
+			case l >= 4:
+				l0 := number.LoadLittle32(src)
+				l1 := number.LoadLittle32(unsafe.Add(src, l-4))
+				w := uint64(l0) | uint64(l1)<<32
+				if stage1.HasEscapeWord(w) == 0 {
+					*(*byte)(basep) = '"'
+					q := unsafe.Add(basep, 1)
+					number.PutLittle32(q, l0)
+					number.PutLittle32(unsafe.Add(q, l-4), l1)
+					*(*byte)(unsafe.Add(basep, l+1)) = '"'
+					p += l + 2
+					continue
+				}
+			default:
+				plain := true
+				for k := range l {
+					c := *(*byte)(unsafe.Add(src, k))
+					if c == '"' || c == '\\' || c < 0x20 {
+						plain = false
+						break
+					}
+				}
+				if plain {
+					*(*byte)(basep) = '"'
+					q := unsafe.Add(basep, 1)
+					for k := range l {
+						*(*byte)(unsafe.Add(q, k)) = *(*byte)(unsafe.Add(src, k))
+					}
+					*(*byte)(unsafe.Add(basep, l+1)) = '"'
+					p += l + 2
+					continue
+				}
+			}
+		case l <= 24:
+			w0 := number.LoadLittle64(src)
+			w1 := number.LoadLittle64(unsafe.Add(src, 8))
+			w2 := number.LoadLittle64(unsafe.Add(src, l-8))
+			if stage1.HasEscapeWord(w0)|stage1.HasEscapeWord(w1)|stage1.HasEscapeWord(w2) == 0 {
+				*(*byte)(basep) = '"'
+				q := unsafe.Add(basep, 1)
+				number.PutLittle64(q, w0)
+				number.PutLittle64(unsafe.Add(q, 8), w1)
+				number.PutLittle64(unsafe.Add(q, l-8), w2)
+				*(*byte)(unsafe.Add(basep, l+1)) = '"'
+				p += l + 2
+				continue
+			}
+		default:
+			w0 := number.LoadLittle64(src)
+			w1 := number.LoadLittle64(unsafe.Add(src, 8))
+			w2 := number.LoadLittle64(unsafe.Add(src, l-16))
+			w3 := number.LoadLittle64(unsafe.Add(src, l-8))
+			if stage1.HasEscapeWord(
+				w0,
+			)|stage1.HasEscapeWord(
+				w1,
+			)|stage1.HasEscapeWord(
+				w2,
+			)|stage1.HasEscapeWord(
+				w3,
+			) == 0 {
+				*(*byte)(basep) = '"'
+				q := unsafe.Add(basep, 1)
+				number.PutLittle64(q, w0)
+				number.PutLittle64(unsafe.Add(q, 8), w1)
+				number.PutLittle64(unsafe.Add(q, l-16), w2)
+				number.PutLittle64(unsafe.Add(q, l-8), w3)
+				*(*byte)(unsafe.Add(basep, l+1)) = '"'
+				p += l + 2
+				continue
+			}
+		}
+		if p+6*l+2 > cap(dst) {
+			return dst, false
+		}
+		elemStart := p
+		*(*byte)(unsafe.Add(base, p)) = '"'
+		p++
+		for k := range l {
+			c := *(*byte)(unsafe.Add(src, k))
+			if c >= 0x20 && c != '"' && c != '\\' {
+				*(*byte)(unsafe.Add(base, p)) = c
+				p++
+				continue
+			}
+			switch c {
+			case '"':
+				*(*byte)(unsafe.Add(base, p)) = '\\'
+				*(*byte)(unsafe.Add(base, p+1)) = '"'
+				p += 2
+			case '\\':
+				*(*byte)(unsafe.Add(base, p)) = '\\'
+				*(*byte)(unsafe.Add(base, p+1)) = '\\'
+				p += 2
+			case '\n':
+				*(*byte)(unsafe.Add(base, p)) = '\\'
+				*(*byte)(unsafe.Add(base, p+1)) = 'n'
+				p += 2
+			case '\r':
+				*(*byte)(unsafe.Add(base, p)) = '\\'
+				*(*byte)(unsafe.Add(base, p+1)) = 'r'
+				p += 2
+			case '\t':
+				*(*byte)(unsafe.Add(base, p)) = '\\'
+				*(*byte)(unsafe.Add(base, p+1)) = 't'
+				p += 2
+			case '\b':
+				*(*byte)(unsafe.Add(base, p)) = '\\'
+				*(*byte)(unsafe.Add(base, p+1)) = 'b'
+				p += 2
+			case '\f':
+				*(*byte)(unsafe.Add(base, p)) = '\\'
+				*(*byte)(unsafe.Add(base, p+1)) = 'f'
+				p += 2
+			default:
+				*(*byte)(unsafe.Add(base, p)) = '\\'
+				*(*byte)(unsafe.Add(base, p+1)) = 'u'
+				*(*byte)(unsafe.Add(base, p+2)) = '0'
+				*(*byte)(unsafe.Add(base, p+3)) = '0'
+				*(*byte)(unsafe.Add(base, p+4)) = hexDigit(c >> 4)
+				*(*byte)(unsafe.Add(base, p+5)) = hexDigit(c & 15)
+				p += 6
+			}
+		}
+		*(*byte)(unsafe.Add(base, p)) = '"'
+		p++
+		delta := (p - elemStart) - (l + 2)
+		if delta > extra {
+			return dst, false
+		}
+		extra -= delta
+	}
+	*(*byte)(unsafe.Add(base, startP)) = '['
+	*(*byte)(unsafe.Add(base, p)) = ']'
+	return dst[:p+1], true
+}
+
+// appendPlainLongArray writes an array of plain strings, each longer than
+// 32 bytes, into the capacity reserved by appendJSONStringArray. An escape
+// makes it return false and the caller uses the general writer.
+func appendPlainLongArray(dst []byte, values []string, p int) ([]byte, bool) {
+	base := unsafe.Pointer(unsafe.SliceData(dst))
+	*(*byte)(unsafe.Add(base, p)) = '['
+	p++
+	for i := range values {
+		s := values[i]
+		l := len(s)
+		if i != 0 {
+			*(*byte)(unsafe.Add(base, p)) = ','
+			p++
+		}
+		src := unsafe.Pointer(unsafe.StringData(s))
+		basep := unsafe.Add(base, p)
+		*(*byte)(basep) = '"'
+		*(*byte)(unsafe.Add(basep, l+1)) = '"'
+		k := escapePlainRunPtr(src, unsafe.Add(basep, 1), l)
+		if k != l {
+			if k < l&^15 {
+				return dst, false
+			}
+			q := unsafe.Add(basep, 1)
+			for off := k; off < l; off++ {
+				c := *(*byte)(unsafe.Add(src, off))
+				if c == '"' || c == '\\' || c < 0x20 {
+					return dst, false
+				}
+				*(*byte)(unsafe.Add(q, off)) = c
+			}
+		}
+		p += l + 2
+	}
+	*(*byte)(unsafe.Add(base, p)) = ']'
+	return dst[:p+1], true
+}
+
+// appendJSONStringArray appends values as a JSON array of quoted, escaped
+// strings. It reserves the unescaped size plus a small escape allowance once,
+// then checks capacity per element after an escaped element has grown the
+// buffer. ok is false on length overflow.
+func appendJSONStringArray(dst []byte, values []string) ([]byte, bool) {
+	start := len(dst)
+	count := len(values)
+	const maxInt = int(^uint(0) >> 1)
+	if count > (maxInt-2)/3 {
+		return dst, false
+	}
+	total := 2 + 3*count
+	longCount := 0
+	for _, s := range values {
+		l := len(s)
+		if l > maxInt-total {
+			return dst, false
+		}
+		longCount += number.BoolToInt(l > 32)
+		total += l
+	}
+	allShort := count > 0 && longCount == 0
+	allLong := count > 0 && longCount == count
+	slack := total / 16
+	if total > maxInt-slack {
+		return dst, false
+	}
+	reserve := total + slack
+	if allLong {
+		// The plain long writer fills exactly the unescaped array length.
+		// Escapes fall back to the general writer, which grows as needed.
+		reserve = total
+	}
+	if cap(dst)-start < reserve {
+		dst = number.GrowBytes(dst, reserve)
+	}
+	if allShort {
+		if out, ok := appendPlainShortArray(dst, values, start, slack+1); ok {
+			return out, true
+		}
+	} else if allLong {
+		if out, ok := tryPlainLongArray(dst, values, start); ok {
+			return out, true
+		}
+	}
+	p := start
+	base := unsafe.Pointer(unsafe.SliceData(dst))
+	capTotal := cap(dst)
+	*(*byte)(unsafe.Add(base, p)) = '['
+	p++
+	dirty := false
+	for i := range values {
+		s := values[i]
+		l := len(s)
+		if dirty {
+			need := l + 3
+			if i != 0 {
+				need++
+			}
+			if capTotal-p < need {
+				dst = number.GrowBytes(dst[:p], need)
+				base = unsafe.Pointer(unsafe.SliceData(dst))
+				capTotal = cap(dst)
+			}
+		}
+		if i != 0 {
+			*(*byte)(unsafe.Add(base, p)) = ','
+			p++
+		}
+		if l == 0 {
+			*(*byte)(unsafe.Add(base, p+0)) = '"'
+			*(*byte)(unsafe.Add(base, p+1)) = '"'
+			p += 2
+			continue
+		}
+		src := unsafe.Pointer(unsafe.StringData(s))
+		if l > 32 {
+			elemStart := p
+			basep := unsafe.Add(base, p)
+			*(*byte)(basep) = '"'
+			*(*byte)(unsafe.Add(basep, l+1)) = '"'
+			k := escapePlainRunPtr(src, unsafe.Add(basep, 1), l)
+			if k == l {
+				p += l + 2
+				continue
+			}
+			fullChunks := l &^ 15
+			if k >= fullChunks {
+				off := k
+				q := unsafe.Add(basep, 1)
+				for off < l {
+					c := *(*byte)(unsafe.Add(src, off))
+					if c == '"' || c == '\\' || c < 0x20 {
+						break
+					}
+					*(*byte)(unsafe.Add(q, off)) = c
+					off++
+				}
+				if off == l {
+					p += l + 2
+					continue
+				}
+			}
+			dst = appendJSONStringLong(dst[:elemStart], unsafe.Slice((*byte)(src), l))
+			p = len(dst)
+			base = unsafe.Pointer(unsafe.SliceData(dst))
+			capTotal = cap(dst)
+			dirty = true
+			continue
+		}
+		if l <= 16 {
+			if next, ok := appendPlainShortOne(base, p, s); ok {
+				p = next
+				continue
+			}
+			dst = appendJSONStringEscapedShort(dst[:p], unsafe.Slice((*byte)(src), l))
+			p = len(dst)
+			base = unsafe.Pointer(unsafe.SliceData(dst))
+			capTotal = cap(dst)
+			dirty = true
+			continue
+		}
+		if l <= 24 {
+			w0 := number.LoadLittle64(src)
+			w1 := number.LoadLittle64(unsafe.Add(src, 8))
+			w2 := number.LoadLittle64(unsafe.Add(src, l-8))
+			if stage1.HasEscapeWord(w0)|stage1.HasEscapeWord(w1)|stage1.HasEscapeWord(w2) == 0 {
+				basep := unsafe.Add(base, p)
+				*(*byte)(basep) = '"'
+				q := unsafe.Add(basep, 1)
+				number.PutLittle64(q, w0)
+				number.PutLittle64(unsafe.Add(q, 8), w1)
+				number.PutLittle64(unsafe.Add(q, l-8), w2)
+				*(*byte)(unsafe.Add(basep, l+1)) = '"'
+				p += l + 2
+				continue
+			}
+			dst = appendJSONStringLong(dst[:p], unsafe.Slice((*byte)(src), l))
+			p = len(dst)
+			base = unsafe.Pointer(unsafe.SliceData(dst))
+			capTotal = cap(dst)
+			dirty = true
+			continue
+		}
+		if writePlainQuoted(unsafe.Add(base, p), src, l) {
+			p += l + 2
+			continue
+		}
+		dst = appendJSONStringLong(dst[:p], unsafe.Slice((*byte)(src), l))
+		p = len(dst)
+		base = unsafe.Pointer(unsafe.SliceData(dst))
+		capTotal = cap(dst)
+		dirty = true
+	}
+	if p >= capTotal {
+		dst = number.GrowBytes(dst[:p], 1)
+		base = unsafe.Pointer(unsafe.SliceData(dst))
+	}
+	*(*byte)(unsafe.Add(base, p)) = ']'
+	return dst[:p+1], true
+}
+
+func escapePlainRunPtr(src unsafe.Pointer, dst unsafe.Pointer, n int) int {
+	return sjstrings.EscapePlainRun(
+		unsafe.Slice((*byte)(src), n),
+		unsafe.Slice((*byte)(dst), n),
+	)
+}
+
+func tryPlainLongArray(dst []byte, values []string, p int) ([]byte, bool) {
+	return appendPlainLongArray(dst, values, p)
+}

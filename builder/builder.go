@@ -61,6 +61,14 @@ func (b *Builder) fail() {
 	}
 }
 
+// failRange reports an impossible range overflow without inlining the
+// allocation path into the range writers.
+//
+//go:noinline
+func (b *Builder) failRange() {
+	b.fail()
+}
+
 // beforeValue handles commas and key state before a value token.
 func (b *Builder) beforeValue() {
 	if b.depth == 0 {
