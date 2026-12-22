@@ -1,0 +1,184 @@
+#include "textflag.h"
+
+// func copyAndFind32ARM(src *byte, dst *byte, out *stringChunkMasks)
+//
+// ARM64 NEON scanner for one 32-byte string chunk. Stage 1 supplies the
+// closing-quote offset, so this kernel only finds backslashes and control
+// bytes while copying. Each predicate packs into bitmask lanes with three
+// pairwise-add reductions. Only baseline NEON is used. The caller
+// guarantees 32 readable bytes at src and 32 writable bytes at dst.
+TEXT ·copyAndFind32ARM(SB), NOSPLIT, $0-24
+	MOVD src+0(FP), R0
+	MOVD dst+8(FP), R1
+	MOVD out+16(FP), R2
+	VMOVI $92, V0.B16
+	VMOVI $32, V2.B16
+	MOVD $·stringChunkBitWeights(SB), R3
+	VLD1 (R3), [V3.B16]
+	MOVD $0, R5
+	MOVD $0, R6
+	MOVD $0, R11
+	// chunk 0, bytes 0-15
+	VLD1 (R0), [V16.B16]
+	VST1 [V16.B16], (R1)
+	VCMEQ V0.B16, V16.B16, V17.B16
+	VAND V3.B16, V17.B16, V17.B16
+	VADDP V17.B16, V17.B16, V17.B16
+	VADDP V17.B16, V17.B16, V17.B16
+	VADDP V17.B16, V17.B16, V17.B16
+	VMOV V17.H[0], R12
+	LSL R11, R12, R12
+	ORR R12, R5
+	VCMHI V16.B16, V2.B16, V17.B16
+	VAND V3.B16, V17.B16, V17.B16
+	VADDP V17.B16, V17.B16, V17.B16
+	VADDP V17.B16, V17.B16, V17.B16
+	VADDP V17.B16, V17.B16, V17.B16
+	VMOV V17.H[0], R12
+	LSL R11, R12, R12
+	ORR R12, R6
+	ADD $16, R0
+	ADD $16, R1
+	MOVD $16, R11
+	// chunk 1, bytes 16-31
+	VLD1 (R0), [V16.B16]
+	VST1 [V16.B16], (R1)
+	VCMEQ V0.B16, V16.B16, V17.B16
+	VAND V3.B16, V17.B16, V17.B16
+	VADDP V17.B16, V17.B16, V17.B16
+	VADDP V17.B16, V17.B16, V17.B16
+	VADDP V17.B16, V17.B16, V17.B16
+	VMOV V17.H[0], R12
+	LSL R11, R12, R12
+	ORR R12, R5
+	VCMHI V16.B16, V2.B16, V17.B16
+	VAND V3.B16, V17.B16, V17.B16
+	VADDP V17.B16, V17.B16, V17.B16
+	VADDP V17.B16, V17.B16, V17.B16
+	VADDP V17.B16, V17.B16, V17.B16
+	VMOV V17.H[0], R12
+	LSL R11, R12, R12
+	ORR R12, R6
+	MOVD R5, 0(R2)
+	MOVD R6, 8(R2)
+	RET
+
+// func copyAndFind64ARM(src *byte, dst *byte, out *stringChunkMasks)
+//
+// ARM64 NEON scanner for one 64-byte string chunk. Stage 1 supplies the
+// closing-quote offset, so this kernel only finds backslashes and control
+// bytes while copying. Each predicate packs into bitmask lanes with three
+// pairwise-add reductions. Only baseline NEON is used. The caller
+// guarantees 64 readable bytes at src and 64 writable bytes at dst.
+TEXT ·copyAndFind64ARM(SB), NOSPLIT, $0-32
+	MOVD src+0(FP), R0
+	MOVD dst+8(FP), R1
+	MOVD out+16(FP), R2
+	VMOVI $92, V0.B16
+	VMOVI $32, V2.B16
+	MOVD $·stringChunkBitWeights(SB), R3
+	VLD1 (R3), [V3.B16]
+	MOVD $0, R5
+	MOVD $0, R6
+	MOVD $0, R11
+	// bytes 0-15
+	VLD1 (R0), [V16.B16]
+	VST1 [V16.B16], (R1)
+	VCMEQ V0.B16, V16.B16, V17.B16
+	VAND V3.B16, V17.B16, V17.B16
+	VADDP V17.B16, V17.B16, V17.B16
+	VADDP V17.B16, V17.B16, V17.B16
+	VADDP V17.B16, V17.B16, V17.B16
+	VMOV V17.H[0], R12
+	ORR R12, R5
+	VCMHI V16.B16, V2.B16, V17.B16
+	VAND V3.B16, V17.B16, V17.B16
+	VADDP V17.B16, V17.B16, V17.B16
+	VADDP V17.B16, V17.B16, V17.B16
+	VADDP V17.B16, V17.B16, V17.B16
+	VMOV V17.H[0], R12
+	ORR R12, R6
+	ADD $16, R0
+	ADD $16, R1
+	MOVD $16, R11
+	// bytes 16-31
+	VLD1 (R0), [V16.B16]
+	VST1 [V16.B16], (R1)
+	VCMEQ V0.B16, V16.B16, V17.B16
+	VAND V3.B16, V17.B16, V17.B16
+	VADDP V17.B16, V17.B16, V17.B16
+	VADDP V17.B16, V17.B16, V17.B16
+	VADDP V17.B16, V17.B16, V17.B16
+	VMOV V17.H[0], R12
+	LSL R11, R12, R12
+	ORR R12, R5
+	VCMHI V16.B16, V2.B16, V17.B16
+	VAND V3.B16, V17.B16, V17.B16
+	VADDP V17.B16, V17.B16, V17.B16
+	VADDP V17.B16, V17.B16, V17.B16
+	VADDP V17.B16, V17.B16, V17.B16
+	VMOV V17.H[0], R12
+	LSL R11, R12, R12
+	ORR R12, R6
+	ORR R5, R6, R12
+	CBNZ R12, foundFirstHalf
+	ADD $16, R0
+	ADD $16, R1
+	MOVD $32, R11
+	// bytes 32-47
+	VLD1 (R0), [V16.B16]
+	VST1 [V16.B16], (R1)
+	VCMEQ V0.B16, V16.B16, V17.B16
+	VAND V3.B16, V17.B16, V17.B16
+	VADDP V17.B16, V17.B16, V17.B16
+	VADDP V17.B16, V17.B16, V17.B16
+	VADDP V17.B16, V17.B16, V17.B16
+	VMOV V17.H[0], R12
+	LSL R11, R12, R12
+	ORR R12, R5
+	VCMHI V16.B16, V2.B16, V17.B16
+	VAND V3.B16, V17.B16, V17.B16
+	VADDP V17.B16, V17.B16, V17.B16
+	VADDP V17.B16, V17.B16, V17.B16
+	VADDP V17.B16, V17.B16, V17.B16
+	VMOV V17.H[0], R12
+	LSL R11, R12, R12
+	ORR R12, R6
+	ADD $16, R0
+	ADD $16, R1
+	MOVD $48, R11
+	// bytes 48-63
+	VLD1 (R0), [V16.B16]
+	VST1 [V16.B16], (R1)
+	VCMEQ V0.B16, V16.B16, V17.B16
+	VAND V3.B16, V17.B16, V17.B16
+	VADDP V17.B16, V17.B16, V17.B16
+	VADDP V17.B16, V17.B16, V17.B16
+	VADDP V17.B16, V17.B16, V17.B16
+	VMOV V17.H[0], R12
+	LSL R11, R12, R12
+	ORR R12, R5
+	VCMHI V16.B16, V2.B16, V17.B16
+	VAND V3.B16, V17.B16, V17.B16
+	VADDP V17.B16, V17.B16, V17.B16
+	VADDP V17.B16, V17.B16, V17.B16
+	VADDP V17.B16, V17.B16, V17.B16
+	VMOV V17.H[0], R12
+	LSL R11, R12, R12
+	ORR R12, R6
+	MOVD R5, 0(R2)
+	MOVD R6, 8(R2)
+	MOVD $64, R4
+	MOVD R4, ret+24(FP)
+	RET
+foundFirstHalf:
+	MOVD R5, 0(R2)
+	MOVD R6, 8(R2)
+	MOVD $32, R4
+	MOVD R4, ret+24(FP)
+	RET
+
+DATA ·stringChunkBitWeights+0(SB)/8, $0x8040201008040201
+DATA ·stringChunkBitWeights+8(SB)/8, $0x8040201008040201
+GLOBL ·stringChunkBitWeights(SB), RODATA|NOPTR, $16
+

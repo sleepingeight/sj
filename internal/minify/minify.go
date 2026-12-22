@@ -65,6 +65,22 @@ func Minify(dst []byte, src []byte) ([]byte, error) {
 	}
 
 	i := 0
+	if minifyBlocksSupported && cap(out) >= n && n >= 64 {
+		state := uintptr(0)
+		if inString {
+			state |= 1
+		}
+		if escaped {
+			state |= 2
+		}
+		blocks := n / 64
+		buf := out[:n]
+		written, newState := minifyBlocks64(&src[0], &buf[0], uintptr(blocks), state)
+		out = buf[:written]
+		inString = newState&1 != 0
+		escaped = newState&2 != 0
+		i = blocks * 64
+	}
 	for ; i+64 <= n; i += 64 {
 		processBlock(src[i:i+64], computeMinifyMasks(src[i:i+64]), ^uint64(0))
 	}
@@ -82,8 +98,8 @@ func Minify(dst []byte, src []byte) ([]byte, error) {
 }
 
 // appendMinifyBlock copies block with bytes selected by drop removed. A
-// 64-byte block with enough spare capacity uses the portable 64-byte
-// compressor.
+// 64-byte block with enough spare capacity uses the architecture compressor
+// or its portable SWAR fallback.
 func appendMinifyBlock(out []byte, block []byte, drop uint64) []byte {
 	if drop == 0 {
 		return append(out, block...)

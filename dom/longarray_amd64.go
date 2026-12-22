@@ -1,0 +1,7 @@
+//go:build amd64
+
+package dom
+
+func tryPlainLongArray(dst []byte, values []string, p int) ([]byte, bool) {
+	return appendPlainLongArray(dst, values, p)
+}

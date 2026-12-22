@@ -1,6 +1,7 @@
 package utf8_test
 
 import (
+	"bytes"
 	"math/rand"
 	"testing"
 	stdutf8 "unicode/utf8"
@@ -372,5 +373,34 @@ func TestUTF8Allocations(t *testing.T) {
 				t.Errorf("allocations = %.2f, want 0", got)
 			}
 		})
+	}
+}
+
+func TestValidUTF8LongASCIIBlocks(t *testing.T) {
+	check := func(b []byte) {
+		t.Helper()
+		if got, want := sjutf8.Valid(b), stdutf8.Valid(b); got != want {
+			t.Fatalf("Valid(len=%d) = %v, want %v", len(b), got, want)
+		}
+		for _, n := range []int{0, len(b) / 2, len(b)} {
+			if got, want := sjutf8.ValidPrefix(b, n), stdutf8.Valid(b[:n]); got != want {
+				t.Fatalf("ValidPrefix(len=%d,n=%d) = %v, want %v", len(b), n, got, want)
+			}
+		}
+	}
+	for _, n := range []int{257, 300, 513, 768, 1024} {
+		prefix := bytes.Repeat([]byte("a"), n)
+		check(prefix)
+		for _, pos := range []int{0, 1, 255, 256, n / 2, n - 2, n - 1} {
+			for _, bad := range [][]byte{{0xff}, {0x80}, {0xe2}, {0xe2, 0x82}, {0xc3, 0x28}} {
+				b := append(append([]byte(nil), prefix[:pos]...), bad...)
+				b = append(b, prefix[pos:]...)
+				check(b)
+			}
+		}
+		valid := append([]byte(nil), prefix...)
+		valid = stdutf8.AppendRune(valid, '😀')
+		valid = append(valid, bytes.Repeat([]byte("b"), 70)...)
+		check(valid)
 	}
 }

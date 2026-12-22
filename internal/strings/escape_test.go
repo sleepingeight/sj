@@ -37,7 +37,7 @@ func TestEscapePlainRunPlainInputs(t *testing.T) {
 }
 
 func TestEscapePlainRunStopsAtEverySpecialByte(t *testing.T) {
-	for _, n := range []int{1, 8, 9, 17, 33} {
+	for _, n := range []int{1, 8, 9, 16, 17, 31, 32, 33} {
 		for pos := range n {
 			for value := range 256 {
 				src := make([]byte, n)

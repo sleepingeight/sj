@@ -1371,10 +1371,6 @@ func escapePlainRunPtr(src unsafe.Pointer, dst unsafe.Pointer, n int) int {
 	)
 }
 
-func tryPlainLongArray(dst []byte, values []string, p int) ([]byte, bool) {
-	return appendPlainLongArray(dst, values, p)
-}
-
 // escapeJSONString escapes bytes for debug tape output.
 func escapeJSONString(b []byte) string {
 	var out []byte

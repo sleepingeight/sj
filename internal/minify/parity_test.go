@@ -3,6 +3,7 @@ package minify_test
 import (
 	"bytes"
 	"errors"
+	"math/rand"
 	"strings"
 	"testing"
 
@@ -137,6 +138,10 @@ func TestMinifyParityUnclosed(t *testing.T) {
 		{"four_backslashes_quote_outside_opens", `\\\\" x`},
 		{"escaped_first_quote_second_opens", `\"a" b`},
 		{"odd_run_quote_inside_escaped", `"a\\\"`},
+		{"large_unclosed_64", `"` + strings.Repeat("a", 63)},
+		{"large_unclosed_65", `"` + strings.Repeat("a", 64)},
+		{"large_unclosed_1000", `"` + strings.Repeat("a", 999)},
+		{"large_unclosed_after_escapes", `"` + strings.Repeat(`\n`, 200)},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -340,5 +345,18 @@ func TestMinifyDoesNotModifySource(t *testing.T) {
 	}
 	if !bytes.Equal(src, original) {
 		t.Fatalf("Minify modified src: got %q, want %q", src, original)
+	}
+}
+
+func TestMinifyParityMultiBlockRandom(t *testing.T) {
+	rng := rand.New(rand.NewSource(0x4d1f))
+	alphabet := []byte("ab \t\n\r{}[],:\"\\0123\x00\x1f")
+	for range 800 {
+		n := 64 + rng.Intn(400)
+		in := make([]byte, n)
+		for i := range in {
+			in[i] = alphabet[rng.Intn(len(alphabet))]
+		}
+		checkMinifyParity(t, in)
 	}
 }
