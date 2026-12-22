@@ -30,7 +30,8 @@ type StreamChunkScan struct {
 	// Blocks is the number of complete blocks scanned.
 	Blocks int
 	// PrefixLen is the number of leading bytes before the first complete
-	// block. The portable scanner reports zero.
+	// aligned block. Portable scanners report zero; architecture scanners may
+	// align blocks to a cache-line boundary.
 	PrefixLen int
 	// PrefixEntries is the number of structural indexes emitted before the
 	// first complete block.
@@ -54,16 +55,21 @@ type StreamChunkScan struct {
 // least twice the number of complete blocks in b.
 //
 // The portable scanner starts its first block at b[0], so PrefixLen is zero.
-// It ignores a trailing partial block and leaves it for the next chunk. When
-// the result is OK, Indexes contains indexes for exactly Blocks complete
-// blocks and UTF8Err reports whether those bytes are invalid UTF-8. A control
-// byte below 0x20 that is not JSON whitespace outside a string causes OK to be
-// false. OK is also false when b has no complete block or braces is too short.
+// An architecture scanner may align the first complete block to a cache-line
+// boundary, leaving up to 63 leading bytes in PrefixLen; its structural
+// indexes are reported through PrefixEntries and PrefixBraces. Either scanner
+// ignores a trailing partial block and leaves it for the next chunk. When the
+// result is OK, Indexes contains indexes for the PrefixLen leading bytes and
+// the Blocks complete aligned blocks, and UTF8Err reports whether those bytes
+// are invalid UTF-8. A control byte below 0x20 that is not JSON whitespace
+// outside a string causes OK to be false. OK is also false when b has no
+// complete block or braces is too short.
 //
 // On failure, Indexes and Blocks describe only the complete blocks scanned
-// before the failure, earlier brace mask pairs remain valid, and UTF8Err is
-// false. On a failure before any complete block, Blocks is zero and Indexes is
-// empty.
+// before the failure (preceded by any PrefixLen prefix entries), earlier brace
+// mask pairs remain valid, and UTF8Err is false. On a failure before any
+// complete block, Blocks is zero, Indexes is empty, and the prefix metadata is
+// zero.
 //
 // ScanStreamChunk reuses the capacity of indexes and does not read or modify
 // bytes beyond the complete blocks it scans. It allocates only when indexes

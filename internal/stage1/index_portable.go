@@ -108,9 +108,6 @@ func scanIndexesWithBackslashPortable(b []byte, n int, indexes []uint32) ([]uint
 		whitespace := m.Whitespace & validMask
 		operators := m.Operators & validMask
 		controls := m.Controls & validMask
-		if backslashes != 0 {
-			sawBackslash = true
-		}
 
 		incomingEscape := uint64(0)
 		if escaped {
@@ -145,6 +142,9 @@ func scanIndexesWithBackslashPortable(b []byte, n int, indexes []uint32) ([]uint
 			badControls := controls & (insideBefore | ^whitespace)
 			if badControls != 0 {
 				bad := bits.TrailingZeros64(badControls)
+				if backslashes&((uint64(1)<<uint(bad))-1) != 0 {
+					sawBackslash = true
+				}
 				if bad == 0 {
 					toEmit = 0
 				} else {
@@ -160,6 +160,9 @@ func scanIndexesWithBackslashPortable(b []byte, n int, indexes []uint32) ([]uint
 					code = sjerr.CodeUnescapedChars
 				}
 				return idx, sawBackslash, sjerr.At(code, int64(base+bad))
+			}
+			if backslashes != 0 {
+				sawBackslash = true
 			}
 
 			for toEmit != 0 {
@@ -235,6 +238,9 @@ func scanIndexesWithBackslashPortable(b []byte, n int, indexes []uint32) ([]uint
 			for bi := range valid {
 				off := pos + bi
 				c := b[off]
+				if c == '\\' {
+					sawBackslash = true
+				}
 				if inString {
 					if c < 0x20 {
 						return idx, sawBackslash, sjerr.At(sjerr.CodeUnescapedChars, int64(off))

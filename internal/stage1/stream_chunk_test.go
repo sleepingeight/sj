@@ -3,11 +3,13 @@ package stage1_test
 import (
 	"bytes"
 	"math/rand"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	stdutf8 "unicode/utf8"
+	"unsafe"
 
 	"github.com/sleepingeight/sj"
 	"github.com/sleepingeight/sj/internal/stage1"
@@ -40,43 +42,283 @@ func streamChunkReference(b []byte) ([]uint32, []uint64, bool) {
 	return indexes, masks, true
 }
 
+func expectedStreamChunkPrefix(b []byte) int {
+	n := len(b)
+	if n == 0 || runtime.GOARCH != "arm64" {
+		return 0
+	}
+	prefix := min(int((64-(uintptr(unsafe.Pointer(&b[0]))&63))&63), n)
+	if n >= 64 && n-prefix < 64 {
+		prefix = 0
+	}
+	return prefix
+}
+
+func streamChunkWindowReference(
+	b []byte,
+	prefix, blocks int,
+) ([]uint32, []uint64, bool) {
+	if blocks <= 0 {
+		return nil, nil, false
+	}
+	scannedLen := prefix + blocks*stage1.StreamChunkBlockSize
+	if scannedLen > len(b) {
+		return nil, nil, false
+	}
+	indexes, err := scanIndexesReference(b[:scannedLen], scannedLen)
+	if err != nil {
+		if sj.CodeOf(err) != sj.CodeUnclosedString {
+			return nil, nil, false
+		}
+	} else {
+		indexes = indexes[:len(indexes)-2]
+	}
+	masks := make([]uint64, 2*blocks)
+	for _, pos := range indexes {
+		if int(pos) < prefix {
+			continue
+		}
+		rel := int(pos) - prefix
+		block := rel / stage1.StreamChunkBlockSize
+		bit := uint64(1) << uint(rel%stage1.StreamChunkBlockSize)
+		masks[2*block] |= bit
+		switch b[pos] {
+		case '{', '}', '[', ']':
+			masks[2*block+1] |= bit
+		}
+	}
+	return indexes, masks, true
+}
+
+func checkStreamChunkPrefix(
+	t *testing.T,
+	name string,
+	b []byte,
+	prefix int,
+	wantIndexes []uint32,
+	out *stage1.StreamChunkScan,
+) {
+	t.Helper()
+	prefixEntries := 0
+	prefixBraces := 0
+	for entry, pos := range wantIndexes {
+		if int(pos) >= prefix {
+			break
+		}
+		prefixEntries++
+		switch b[pos] {
+		case '{', '[', '}', ']':
+			if prefixBraces >= len(out.PrefixBraces) {
+				t.Fatalf("%s: too many prefix braces", name)
+			}
+			want := stage1.StreamChunkBrace{Pos: pos, Entry: uint32(entry)}
+			if out.PrefixBraces[prefixBraces] != want {
+				t.Fatalf(
+					"%s: PrefixBraces[%d] = %+v, want %+v",
+					name,
+					prefixBraces,
+					out.PrefixBraces[prefixBraces],
+					want,
+				)
+			}
+			prefixBraces++
+		}
+	}
+	if out.PrefixEntries != prefixEntries || out.PrefixBraceCount != prefixBraces {
+		t.Fatalf(
+			"%s: prefix entries/braces = (%d, %d), want (%d, %d)",
+			name,
+			out.PrefixEntries,
+			out.PrefixBraceCount,
+			prefixEntries,
+			prefixBraces,
+		)
+	}
+}
+
 func checkStreamChunk(t *testing.T, name string, b []byte) {
 	t.Helper()
-	blocks := len(b) / stage1.StreamChunkBlockSize
-	braces := make([]uint64, 2*blocks+2)
+	prefixWant := expectedStreamChunkPrefix(b)
+	blocksWindow := 0
+	if len(b) >= prefixWant+stage1.StreamChunkBlockSize {
+		blocksWindow = (len(b) - prefixWant) / stage1.StreamChunkBlockSize
+	}
+	braces := make([]uint64, 2*blocksWindow+2)
 	indexes := make([]uint32, 0, len(b))
 	var out stage1.StreamChunkScan
 	stage1.ScanStreamChunk(b, indexes, braces, &out)
-
-	wantIndexes, wantMasks, wantOK := streamChunkReference(b)
+	if out.PrefixLen != prefixWant {
+		t.Fatalf("%s: PrefixLen = %d, want %d", name, out.PrefixLen, prefixWant)
+	}
+	if blocksWindow == 0 {
+		if out.OK {
+			t.Fatalf("%s: OK = true with no complete block", name)
+		}
+		if len(out.Indexes) != 0 || out.PrefixEntries != 0 || out.PrefixBraceCount != 0 {
+			t.Fatalf(
+				"%s: no-block failure metadata = (%v, %d, %d), want empty",
+				name,
+				out.Indexes,
+				out.PrefixEntries,
+				out.PrefixBraceCount,
+			)
+		}
+		return
+	}
+	wantIndexes, wantMasks, wantOK := streamChunkWindowReference(
+		b,
+		prefixWant,
+		blocksWindow,
+	)
 	if out.OK != wantOK {
 		t.Fatalf("%s: OK = %v, want %v", name, out.OK, wantOK)
 	}
 	if !wantOK {
+		if out.UTF8Err {
+			t.Fatalf("%s: UTF8Err = true on failure", name)
+		}
+		if out.Blocks > blocksWindow {
+			t.Fatalf("%s: Blocks = %d, want <= %d", name, out.Blocks, blocksWindow)
+		}
+		if out.Blocks == 0 {
+			if len(out.Indexes) != 0 || out.PrefixEntries != 0 ||
+				out.PrefixBraceCount != 0 {
+				t.Fatalf(
+					"%s: zero-block failure metadata = (%v, %d, %d), want empty",
+					name,
+					out.Indexes,
+					out.PrefixEntries,
+					out.PrefixBraceCount,
+				)
+			}
+			return
+		}
+		failIdx, failMasks, ok := streamChunkWindowReference(
+			b,
+			prefixWant,
+			out.Blocks,
+		)
+		if !ok {
+			t.Fatalf("%s: failure blocks %d do not reference cleanly",
+				name, out.Blocks)
+		}
+		if !slices.Equal(out.Indexes, failIdx) {
+			t.Fatalf("%s: failure Indexes = %v, want %v", name, out.Indexes, failIdx)
+		}
+		if !slices.Equal(braces[:2*out.Blocks], failMasks) {
+			t.Fatalf("%s: failure masks = %v, want %v",
+				name, braces[:2*out.Blocks], failMasks)
+		}
+		checkStreamChunkPrefix(t, name, b, prefixWant, failIdx, &out)
 		return
 	}
-	if out.Blocks != blocks {
-		t.Fatalf("%s: Blocks = %d, want %d", name, out.Blocks, blocks)
-	}
-	if out.PrefixLen != 0 || out.PrefixEntries != 0 || out.PrefixBraceCount != 0 {
-		t.Fatalf(
-			"%s: portable prefix = (%d, %d, %d), want zero",
-			name,
-			out.PrefixLen,
-			out.PrefixEntries,
-			out.PrefixBraceCount,
-		)
+	if out.Blocks != blocksWindow {
+		t.Fatalf("%s: Blocks = %d, want %d", name, out.Blocks, blocksWindow)
 	}
 	if !slices.Equal(out.Indexes, wantIndexes) {
 		t.Fatalf("%s: Indexes = %v, want %v", name, out.Indexes, wantIndexes)
 	}
-	if !slices.Equal(braces[:2*blocks], wantMasks) {
-		t.Fatalf("%s: masks = %v, want %v", name, braces[:2*blocks], wantMasks)
+	if !slices.Equal(braces[:2*blocksWindow], wantMasks) {
+		t.Fatalf("%s: masks = %v, want %v", name, braces[:2*blocksWindow], wantMasks)
 	}
-	scanned := blocks * stage1.StreamChunkBlockSize
+	checkStreamChunkPrefix(t, name, b, prefixWant, wantIndexes, &out)
+	scanned := prefixWant + blocksWindow*stage1.StreamChunkBlockSize
 	if wantUTF8Err := !stdutf8.Valid(b[:scanned]); out.UTF8Err != wantUTF8Err {
 		t.Fatalf("%s: UTF8Err = %v, want %v", name, out.UTF8Err, wantUTF8Err)
 	}
+}
+
+func streamChunkPointerMod(data []byte, modulo uintptr) []byte {
+	buf := make([]byte, len(data)+64)
+	current := uintptr(unsafe.Pointer(&buf[0])) & 63
+	shift := int((modulo - current + 64) & 63)
+	dst := buf[shift : shift+len(data)]
+	copy(dst, data)
+	if uintptr(unsafe.Pointer(&dst[0]))&63 != modulo {
+		panic("failed to position stream chunk pointer")
+	}
+	return dst
+}
+
+func TestScanStreamChunkPrefixFailureInvariants(t *testing.T) {
+	const prefix = 56
+	const modulo = 64 - prefix
+	checkFailure := func(name string, b []byte, braces []uint64) stage1.StreamChunkScan {
+		t.Helper()
+		indexes := make([]uint32, 0, len(b))
+		var out stage1.StreamChunkScan
+		stage1.ScanStreamChunk(b, indexes, braces, &out)
+		if out.OK {
+			t.Fatalf("%s: OK = true on failure input", name)
+		}
+		if out.PrefixLen != prefix || out.Blocks != 0 || len(out.Indexes) != 0 ||
+			out.PrefixEntries != 0 || out.PrefixBraceCount != 0 || out.UTF8Err {
+			t.Fatalf(
+				"%s: failure metadata = (prefix=%d blocks=%d idx=%v "+
+					"prefixEntries=%d prefixBraces=%d utf8Err=%v)",
+				name,
+				out.PrefixLen,
+				out.Blocks,
+				out.Indexes,
+				out.PrefixEntries,
+				out.PrefixBraceCount,
+				out.UTF8Err,
+			)
+		}
+		return out
+	}
+
+	prefixControl := bytes.Repeat([]byte(" "), 120)
+	prefixControl[5] = 0x01
+	checkFailure("prefix control", streamChunkPointerMod(prefixControl, modulo),
+		make([]uint64, 2))
+
+	shortBraces := bytes.Repeat([]byte(" "), 120)
+	b := streamChunkPointerMod(shortBraces, modulo)
+	var out stage1.StreamChunkScan
+	allocs := testing.AllocsPerRun(100, func() {
+		stage1.ScanStreamChunk(b, nil, make([]uint64, 1), &out)
+	})
+	if allocs != 0 {
+		t.Fatalf("short-braces misaligned failure allocations = %.2f, want 0", allocs)
+	}
+	checkFailure("short braces", b, make([]uint64, 1))
+
+	firstBlockControl := bytes.Repeat([]byte(" "), 120)
+	copy(firstBlockControl, `{"a":`)
+	firstBlockControl[60] = 0x01
+	checkFailure("first aligned block control",
+		streamChunkPointerMod(firstBlockControl, modulo), make([]uint64, 2))
+
+	secondBlockControl := bytes.Repeat([]byte(" "), 184)
+	copy(secondBlockControl, `{"a":`)
+	copy(secondBlockControl[prefix:], `{"ok":1}`)
+	secondBlockControl[prefix+64+5] = 0x01
+	b = streamChunkPointerMod(secondBlockControl, modulo)
+	braces := make([]uint64, 4)
+	indexes := make([]uint32, 0, len(b))
+	stage1.ScanStreamChunk(b, indexes, braces, &out)
+	if out.OK || out.Blocks != 1 || out.PrefixLen != prefix {
+		t.Fatalf("second-block failure: OK=%v Blocks=%d PrefixLen=%d",
+			out.OK, out.Blocks, out.PrefixLen)
+	}
+	wantIdx, wantMasks, ok := streamChunkWindowReference(b, prefix, 1)
+	if !ok {
+		t.Fatal("second-block failure reference window failed")
+	}
+	if !slices.Equal(out.Indexes, wantIdx) ||
+		!slices.Equal(braces[:2], wantMasks) {
+		t.Fatalf("second-block failure indexes/masks = (%v, %v), want (%v, %v)",
+			out.Indexes, braces[:2], wantIdx, wantMasks)
+	}
+	checkStreamChunkPrefix(t, "second-block failure", b, prefix, wantIdx, &out)
+}
+
+func alignedStreamChunkBytes(b []byte) []byte {
+	buf := make([]byte, len(b)+64)
+	offset := int((64 - (uintptr(unsafe.Pointer(&buf[0])) & 63)) & 63)
+	copy(buf[offset:], b)
+	return buf[offset : offset+len(b)]
 }
 
 func TestScanStreamChunkShortAndCapacity(t *testing.T) {
@@ -211,8 +453,11 @@ func TestScanStreamChunkRandomDifferential(t *testing.T) {
 func TestScanStreamChunkFailureInvariants(t *testing.T) {
 	block0 := bytes.Repeat([]byte(" "), stage1.StreamChunkBlockSize)
 	copy(block0, `{"a":1}`)
-	input := append(slices.Clone(block0), bytes.Repeat([]byte(" "), stage1.StreamChunkBlockSize)...)
-	input[stage1.StreamChunkBlockSize+10] = 0x01
+	rawInput := append(
+		slices.Clone(block0),
+		bytes.Repeat([]byte(" "), stage1.StreamChunkBlockSize)...)
+	rawInput[stage1.StreamChunkBlockSize+10] = 0x01
+	input := alignedStreamChunkBytes(rawInput)
 
 	braces := []uint64{
 		0xaaaa, 0xbbbb,
@@ -245,6 +490,7 @@ func TestScanStreamChunkFailureInvariants(t *testing.T) {
 
 	firstBlockControl := bytes.Repeat([]byte(" "), stage1.StreamChunkBlockSize)
 	firstBlockControl[10] = 0x01
+	firstBlockControl = alignedStreamChunkBytes(firstBlockControl)
 	failureBraces := []uint64{0xeeee, 0xffff, 0x1111, 0x2222}
 	stage1.ScanStreamChunk(firstBlockControl, nil, failureBraces, &out)
 	if out.OK || out.Blocks != 0 || len(out.Indexes) != 0 {
@@ -264,7 +510,7 @@ func TestScanStreamChunkFailureInvariants(t *testing.T) {
 }
 
 func TestScanStreamChunkReuseAndGrowth(t *testing.T) {
-	longInput := []byte(strings.Repeat(`{"a":[1,"text",true]}`, 40))
+	longInput := alignedStreamChunkBytes([]byte(strings.Repeat(`{"a":[1,"text",true]}`, 40)))
 	blocks := len(longInput) / stage1.StreamChunkBlockSize
 	longBraces := make([]uint64, 2*blocks)
 	scratch := make([]uint32, 1, len(longInput)+8)
@@ -283,8 +529,9 @@ func TestScanStreamChunkReuseAndGrowth(t *testing.T) {
 	}
 	longIndexes := slices.Clone(out.Indexes)
 
-	shortInput := bytes.Repeat([]byte(" "), stage1.StreamChunkBlockSize)
-	copy(shortInput, `{"a":1}`)
+	shortRaw := bytes.Repeat([]byte(" "), stage1.StreamChunkBlockSize)
+	copy(shortRaw, `{"a":1}`)
+	shortInput := alignedStreamChunkBytes(shortRaw)
 	shortBraces := []uint64{0x1111, 0x2222, 0x3333, 0x4444}
 	staleDest := out.Indexes
 	stage1.ScanStreamChunk(shortInput, staleDest, shortBraces, &out)
@@ -330,7 +577,7 @@ func TestScanStreamChunkReuseAndGrowth(t *testing.T) {
 var _streamChunkSink stage1.StreamChunkScan
 
 func TestScanStreamChunkAllocations(t *testing.T) {
-	input := []byte(strings.Repeat(`{"a":[1,"text",true]}`, 40))
+	input := alignedStreamChunkBytes([]byte(strings.Repeat(`{"a":[1,"text",true]}`, 40)))
 	blocks := len(input) / stage1.StreamChunkBlockSize
 	indexes := make([]uint32, 0, len(input))
 	braces := make([]uint64, 2*blocks)
@@ -347,8 +594,9 @@ func TestScanStreamChunkAllocations(t *testing.T) {
 		t.Fatal("ScanStreamChunk failed on complete input")
 	}
 
-	failureInput := bytes.Repeat([]byte(" "), stage1.StreamChunkBlockSize)
-	failureInput[12] = 0x01
+	failureRaw := bytes.Repeat([]byte(" "), stage1.StreamChunkBlockSize)
+	failureRaw[12] = 0x01
+	failureInput := alignedStreamChunkBytes(failureRaw)
 	failureBraces := make([]uint64, 2)
 	failureAllocs := testing.AllocsPerRun(100, func() {
 		stage1.ScanStreamChunk(failureInput, nil, failureBraces, &out)
