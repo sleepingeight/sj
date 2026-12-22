@@ -69,6 +69,12 @@ type StreamChunkScan struct {
 // bytes beyond the complete blocks it scans. It allocates only when indexes
 // needs to grow.
 func ScanStreamChunk(b []byte, indexes []uint32, braces []uint64, out *StreamChunkScan) {
+	scanStreamChunk(b, indexes, braces, out)
+}
+
+// scanStreamChunkPortable is the portable stream chunk scanner shared by the
+// fallback and architecture seams.
+func scanStreamChunkPortable(b []byte, indexes []uint32, braces []uint64, out *StreamChunkScan) {
 	out.Indexes = indexes[:0]
 	out.Blocks = 0
 	out.PrefixLen = 0

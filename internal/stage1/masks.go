@@ -48,6 +48,12 @@ type PackedBlockMasks struct {
 // ComputeBlockMasks classifies the first 64 bytes of block. It requires
 // len(block) >= 64. Bit i of each field describes byte i of the block.
 func ComputeBlockMasks(block []byte) PackedBlockMasks {
+	return computeBlockMasks(block)
+}
+
+// computeBlockMasksPortable is the portable SWAR classifier shared by the
+// fallback and architecture seams.
+func computeBlockMasksPortable(block []byte) PackedBlockMasks {
 	var packed PackedBlockMasks
 	for i := range 8 {
 		word := binary.LittleEndian.Uint64(block[i*8:])

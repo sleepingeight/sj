@@ -41,10 +41,6 @@ func unescapeString(b []byte, start, end int, dst []byte) ([]byte, error) {
 	return out, nil
 }
 
-// noEscapePtr is the portable fallback used before architecture helpers are
-// introduced. It returns p unchanged.
-func noEscapePtr(p unsafe.Pointer) unsafe.Pointer { return p }
-
 // validUTF8 reports whether b[:n] is valid UTF-8.
 func validUTF8(b []byte, n int) bool { return sjutf8.Valid(b[:n]) }
 

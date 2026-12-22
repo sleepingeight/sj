@@ -17,9 +17,10 @@ type stringChunkMasks struct {
 	controls    uint64
 }
 
-// copyAndFind32 copies 32 bytes from src to dst and returns the backslash and
-// control masks for the chunk. Both slices must hold at least 32 bytes.
-func copyAndFind32(src []byte, dst []byte) stringChunkMasks {
+// copyAndFind32Portable copies 32 bytes from src to dst and returns the
+// backslash and control masks for the chunk. Both slices must hold at least 32
+// bytes.
+func copyAndFind32Portable(src []byte, dst []byte) stringChunkMasks {
 	copy(dst, src[:32])
 	var m stringChunkMasks
 	for k := range 4 {
@@ -31,10 +32,10 @@ func copyAndFind32(src []byte, dst []byte) stringChunkMasks {
 	return m
 }
 
-// copyAndFind64 copies 64 bytes from src to dst and returns the masks and
-// scanned length. Both slices must hold at least 64 bytes. It copies only the
-// first 32 bytes and returns scanned 32 when an event appears there.
-func copyAndFind64(src []byte, dst []byte) (stringChunkMasks, int) {
+// copyAndFind64Portable copies 64 bytes from src to dst and returns the masks
+// and scanned length. Both slices must hold at least 64 bytes. It copies only
+// the first 32 bytes and returns scanned 32 when an event appears there.
+func copyAndFind64Portable(src []byte, dst []byte) (stringChunkMasks, int) {
 	copy(dst[:32], src[:32])
 	var m stringChunkMasks
 	for k := range 4 {

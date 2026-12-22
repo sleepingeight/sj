@@ -11,6 +11,12 @@ import (
 // that needs JSON escaping: '"', '\\', or a control byte below 0x20. It
 // returns the number of bytes copied. dst must have len(dst) >= len(src).
 func EscapePlainRun(src []byte, dst []byte) int {
+	return escapePlainRun(src, dst)
+}
+
+// escapePlainRunPortable is the portable SWAR escape scanner shared by the
+// fallback and architecture seams.
+func escapePlainRunPortable(src []byte, dst []byte) int {
 	n := 0
 	for n+8 <= len(src) {
 		w := binary.LittleEndian.Uint64(src[n:])

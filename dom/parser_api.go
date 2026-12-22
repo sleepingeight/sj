@@ -251,6 +251,9 @@ func (p *Parser) parseInput(padded []byte, n int) (Element, error) {
 	if !sjutf8.Valid(padded[:n]) {
 		return Element{}, staticError(sjerr.CodeUTF8)
 	}
+	if el, ok, err := p.tryArchTape(padded, n, idx); ok {
+		return el, err
+	}
 
 	needTape := len(idx)
 	tape := p.doc.tape[:0]

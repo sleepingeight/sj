@@ -6,9 +6,9 @@ import (
 	"github.com/sleepingeight/sj/internal/stage1"
 )
 
-// computeMinifyMasks classifies the first 64 bytes of block, computing only
-// the quote, backslash, and whitespace masks needed by Minify.
-func computeMinifyMasks(block []byte) stage1.PackedBlockMasks {
+// computeMinifyMasksPortable classifies the first 64 bytes of block,
+// computing only the quote, backslash, and whitespace masks needed by Minify.
+func computeMinifyMasksPortable(block []byte) stage1.PackedBlockMasks {
 	var packed stage1.PackedBlockMasks
 	for i := range 8 {
 		word := binary.LittleEndian.Uint64(block[i*8:])

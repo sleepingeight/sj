@@ -55,6 +55,6 @@ func ValidWithIncompleteTail(b []byte, n, stringStart int) bool {
 	return false
 }
 
-func validUTF8Impl(b []byte, n int) bool {
+func validUTF8Portable(b []byte, n int) bool {
 	return stdutf8.Valid(b[:n])
 }

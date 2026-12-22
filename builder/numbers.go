@@ -8,10 +8,10 @@ import (
 )
 
 // AppendInt64 writes an integer value.
-func (b *Builder) AppendInt64(v int64) *Builder { return b.appendInt64Go(v) }
+func (b *Builder) AppendInt64(v int64) *Builder { return b.appendInt64(v) }
 
 // AppendUint64 writes an unsigned integer value.
-func (b *Builder) AppendUint64(v uint64) *Builder { return b.appendUint64Go(v) }
+func (b *Builder) AppendUint64(v uint64) *Builder { return b.appendUint64(v) }
 
 // appendInt64Go writes an integer value on the common root capacity path.
 //

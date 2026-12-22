@@ -1,0 +1,7 @@
+//go:build !arm64 && !amd64
+
+package stage1
+
+func scanStreamChunk(b []byte, indexes []uint32, braces []uint64, out *StreamChunkScan) {
+	scanStreamChunkPortable(b, indexes, braces, out)
+}
