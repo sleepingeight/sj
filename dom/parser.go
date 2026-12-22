@@ -42,6 +42,7 @@ type Parser struct {
 	asmSess        asmSession
 	asmStack       []uint64
 	asmEscs        []uint64
+	padScratch     [512]byte
 }
 
 func (p *Parser) invalidateDoc() {
@@ -99,7 +100,6 @@ func tinyScalarBodySafe(b []byte) bool {
 // other shape or suspected mismatch returns ok=false so the regular path can
 // run. A definite atom or number error returns ok=true with that error.
 func (p *Parser) tryParseLoneScalar(b []byte, n int) (Element, bool, error) {
-	p.invalidateDoc()
 	if n <= 0 || n > loneScalarMaxLen {
 		return Element{}, false, nil
 	}
@@ -142,6 +142,7 @@ func (p *Parser) tryParseLoneScalar(b []byte, n int) (Element, bool, error) {
 			direct := tokLen <= litLen || !isAtomTerminator(b[start+litLen])
 			if direct && tinyScalarBodySafe(b[start:end]) {
 				p.indexes = append(p.indexes[:0], uint32(start), uint32(n), uint32(n))
+				p.invalidateDoc()
 				return Element{}, true, errAt(code, int64(start))
 			}
 			return Element{}, false, nil
@@ -167,6 +168,7 @@ func (p *Parser) tryParseLoneScalar(b []byte, n int) (Element, bool, error) {
 			if scanCode != sjerr.CodeOK {
 				if tinyScalarBodySafe(b[start:end]) {
 					p.indexes = append(p.indexes[:0], uint32(start), uint32(n), uint32(n))
+					p.invalidateDoc()
 					return Element{}, true, errAt(scanCode, scanOffset)
 				}
 				return Element{}, false, nil
@@ -192,6 +194,7 @@ func (p *Parser) tryParseLoneScalar(b []byte, n int) (Element, bool, error) {
 				return Element{doc: &p.doc, pos: 0}, true, nil
 			}
 			p.indexes = append(p.indexes[:0], uint32(start), uint32(n), uint32(n))
+			p.invalidateDoc()
 			return Element{}, true, errAt(code, offset)
 		}
 		if numEnd != end {
@@ -208,6 +211,7 @@ func (p *Parser) tryParseLoneScalar(b []byte, n int) (Element, bool, error) {
 		case number.NumFloat64:
 			bits, tag = math.Float64bits(num.F64), tagFloat
 		default:
+			p.invalidateDoc()
 			return Element{}, true, errAt(sjerr.CodeNumber, int64(start))
 		}
 		nums := p.doc.nums[:0]

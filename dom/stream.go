@@ -16,6 +16,7 @@ import (
 type DocumentStream struct {
 	parser         *Parser
 	parts          [][]byte
+	sources        [][]byte
 	next           int
 	truncatedBytes int
 	metadata       streampkg.Metadata
@@ -26,6 +27,8 @@ type DocumentStream struct {
 	utf8Valid      bool
 	lazy           streampkg.Lazy
 	lazyMode       bool
+	streamErr      error
+	errOffset      int
 }
 
 // CurrentIndex returns the current document's byte offset in the stream
@@ -73,6 +76,12 @@ func (s *DocumentStream) Next() (Element, error) {
 		}
 	}
 	if s.next >= len(s.parts) {
+		if s.streamErr != nil {
+			err := publicError(s.streamErr)
+			s.streamErr = nil
+			s.metadata.SetFailedAt(s.errOffset)
+			return Element{}, err
+		}
 		s.metadata.Finish()
 		s.releaseShared()
 		return Element{}, io.EOF
@@ -80,14 +89,6 @@ func (s *DocumentStream) Next() (Element, error) {
 	raw := s.parts[s.next]
 	docIndex := s.next
 	s.next++
-	if s.batchSize > 0 {
-		_, n := removeUTF8BOM(raw, len(raw))
-		if n > s.batchSize {
-			s.metadata.SetPart(raw, true)
-			s.next = len(s.parts)
-			return Element{}, staticError(sjerr.CodeCapacity)
-		}
-	}
 	var element Element
 	var err error
 	if s.shared != nil && docIndex < len(s.shared.Ranges) {
@@ -100,7 +101,11 @@ func (s *DocumentStream) Next() (Element, error) {
 	} else {
 		element, err = s.parser.Parse(raw)
 	}
-	s.metadata.SetPart(raw, err != nil)
+	src := raw
+	if i := s.next - 1; i < len(s.sources) {
+		src = s.sources[i]
+	}
+	s.metadata.SetPart(src, err != nil)
 	if err != nil {
 		s.next = len(s.parts)
 	}
@@ -308,56 +313,39 @@ func (p *Parser) parseMany(b []byte, format StreamFormat, batchSize int) *Docume
 	if sh == nil {
 		sh = &streampkg.Shared{}
 	}
-	var parts streampkg.Parts
-	indexed := false
-	if format == WhitespaceDelimited || format > NewlineDelimited {
+	if streampkg.IndexedFastPath(format, batchSize, len(b)) {
 		paired, ranges := sh.Paired, sh.Ranges
-		var ok bool
-		parts, paired, ranges, ok = streampkg.SplitIndexedContainerStreamForParser(
-			b,
-			paired,
-			p.streamStarts,
-			ranges,
-			sh.Documents,
-		)
-		if ok {
-			sh.Paired, sh.Ranges = paired, ranges
-			sh.Documents = parts.Documents
-			indexed = true
-		} else {
-			clear(sh.Documents[:cap(sh.Documents)])
-			sh.Documents = sh.Documents[:0]
-			documents, starts := streampkg.SplitWhitespaceDocumentsInto(
-				b, sh.Documents, p.streamStarts, true,
-			)
-			documents, starts, truncated, indexes := streampkg.TruncateWhitespaceTail(
-				b,
-				documents,
-				starts,
-				p.streamIndexes,
-			)
-			sh.Documents = documents
-			sh.Paired, sh.Ranges = paired, ranges
-			parts = streampkg.Parts{
-				Documents:      documents,
-				Starts:         starts,
-				TruncatedBytes: truncated,
-				Indexes:        indexes,
+		if parts, paired, ranges, ok := streampkg.SplitIndexedContainerStreamForParser(
+			b, paired, p.streamStarts, ranges, sh.Documents,
+		); ok {
+			sh.Paired, sh.Ranges, sh.Documents = paired, ranges, parts.Documents
+			p.streamStarts = parts.Starts
+			stream := &DocumentStream{
+				parser:    p,
+				parts:     parts.Documents,
+				sources:   parts.Sources,
+				metadata:  streampkg.NewMetadata(b, format),
+				batchSize: batchSize,
+				utf8Valid: sjutf8.Valid(b),
+				shared:    sh,
 			}
+			return stream
 		}
-	} else {
-		input, _ := removeUTF8BOM(b, len(b))
-		parts = streampkg.Parts{Documents: streampkg.SplitStreamInto(input, format, sh.Documents)}
-		sh.Documents = parts.Documents
 	}
+	parts := streampkg.SplitBatchesInto(
+		b, format, batchSize, sh.Documents, sh.Sources, p.streamStarts, p.streamIndexes,
+	)
+	sh.Documents = parts.Documents
+	sh.Sources = parts.Sources
+	sh.Paired, sh.Ranges = sh.Paired[:0], sh.Ranges[:0]
+	p.streamStarts = parts.Starts
 	if parts.Indexes != nil {
 		p.streamIndexes = parts.Indexes
 	}
-	p.streamStarts = parts.Starts
-	utf8Valid := true
-	if indexed {
-		utf8Valid = sjutf8.Valid(b)
+	if parts.FramingFailed {
+		parts.Err = staticError(sjerr.CodeTape)
 	}
+	utf8Valid := true
 	stream := &DocumentStream{
 		parser:         p,
 		parts:          parts.Documents,
@@ -365,12 +353,10 @@ func (p *Parser) parseMany(b []byte, format StreamFormat, batchSize int) *Docume
 		metadata:       streampkg.NewMetadata(b, format),
 		batchSize:      batchSize,
 		utf8Valid:      utf8Valid,
+		streamErr:      parts.Err,
+		errOffset:      parts.ErrOffset,
 	}
-	if indexed {
-		stream.shared = sh
-	} else {
-		stream.scratch = sh
-	}
+	stream.scratch = sh
 	return stream
 }
 

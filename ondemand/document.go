@@ -24,8 +24,15 @@ func (d *Document) Type() (Type, error) { return d.Root().Type() }
 // IsScalar reports whether the root is a scalar.
 func (d *Document) IsScalar() bool { return d.Root().IsScalar() }
 
-// Rewind resets the document cursor to the root value.
-func (d *Document) Rewind() error { return d.Root().Rewind() }
+// Rewind resets the document cursor to the root value and clears container
+// cursors, so iteration can start again.
+func (d *Document) Rewind() error {
+	if err := d.Root().Rewind(); err != nil {
+		return err
+	}
+	d.v.it.clearObjectPositions()
+	return nil
+}
 
 // IsAlive reports whether the document iterator is still usable.
 func (d *Document) IsAlive() bool { return d.Root().IsAlive() }
@@ -233,7 +240,24 @@ func (d *Document) AtEnd() bool { return d.Root().AtEnd() }
 
 // Validate walks the whole document and validates grammar, escapes, and
 // nesting limits without consuming it.
-func (d *Document) Validate() error { return d.Root().Validate() }
+// Validate checks the whole document and rewinds it afterwards, matching the
+// C++ document::validate cursor behavior.
+func (d *Document) Validate() error {
+	if d == nil || d.v.it == nil {
+		return d.Root().Validate()
+	}
+	it := d.v.it
+	if !it.isDead() {
+		it.pos = d.v.start
+		d.v.it.clearObjectPositions()
+	}
+	err := d.v.Validate()
+	if !it.isDead() {
+		it.pos = d.v.start
+		d.v.it.clearObjectPositions()
+	}
+	return err
+}
 
 // documentState couples a parser-owned document with its iterator in one
 // allocation so values inside the document keep the iterator alive.
@@ -244,7 +268,7 @@ type documentState struct {
 
 func setDocumentRoot(doc *Document, it *iterator) {
 	if doc.v.it != it {
-		doc.v = Value{it: it, start: 0}
+		doc.v = Value{it: it, start: 0, depth: 1}
 		return
 	}
 	doc.v.start = 0

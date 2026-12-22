@@ -91,6 +91,34 @@ func writePointerEscaped(sb *strings.Builder, c byte) {
 // not allocate for unquoted paths or quoted keys without escapes. A quoted key
 // with escapes allocates its decoded string.
 func ParsePathInto(path string, segs []PathSeg) (int, bool, error) {
+	return parsePathInto(path, segs, false)
+}
+
+// ParseWildcardPath parses a path for wildcard walks. Unquoted bracket
+// segments must be numeric indexes, as in the C++ JSONPath parser.
+func ParseWildcardPath(path string) ([]PathSeg, error) {
+	var small [8]PathSeg
+	n, overflow, err := parsePathInto(path, small[:], true)
+	if err != nil {
+		return nil, err
+	}
+	if !overflow {
+		segs := make([]PathSeg, n)
+		copy(segs, small[:n])
+		return segs, nil
+	}
+	buf := make([]PathSeg, len(path)+1)
+	n, overflow, err = parsePathInto(path, buf, true)
+	if err != nil {
+		return nil, err
+	}
+	if overflow {
+		return nil, sjerr.Static(sjerr.CodeInvalidJSONPointer)
+	}
+	return buf[:n], nil
+}
+
+func parsePathInto(path string, segs []PathSeg, strict bool) (int, bool, error) {
 	if len(path) == 0 {
 		return 0, false, sjerr.Static(sjerr.CodeInvalidJSONPointer)
 	}
@@ -116,7 +144,7 @@ func ParsePathInto(path string, segs []PathSeg) (int, bool, error) {
 				i++
 			}
 			name := path[start:i]
-			if name == "" {
+			if name == "" && (i != len(path) || path[0] != '$') {
 				return 0, false, sjerr.Static(sjerr.CodeInvalidJSONPointer)
 			}
 			var seg PathSeg
@@ -201,15 +229,22 @@ func ParsePathInto(path string, segs []PathSeg) (int, bool, error) {
 			}
 			content := path[start:i]
 			i++
-			if isAllDigits(content) {
-				idx, err := ParseArrayIndex(content)
-				if err != nil {
-					return 0, false, err
+			if !isAllDigits(content) {
+				if strict {
+					return 0, false, sjerr.Static(sjerr.CodeInvalidJSONPointer)
 				}
-				if !add(PathSeg{Index: idx, IsIndex: true}) {
+				if !add(PathSeg{Key: content, PointerStep: true}) {
 					return n, true, nil
 				}
-			} else if !add(PathSeg{Key: content, PointerStep: true}) {
+				continue
+			}
+			// Keep the raw text and defer range validation to the walk so a
+			// wildcard branch can skip a failing index.
+			idx, err := ParseArrayIndex(content)
+			if err != nil {
+				idx = -1
+			}
+			if !add(PathSeg{Key: content, Index: idx, IsIndex: true}) {
 				return n, true, nil
 			}
 		default:
@@ -272,7 +307,7 @@ func IsMatchingFailure(err error) bool {
 // wildcard. It does not allocate.
 func WildcardFollows(segs []PathSeg, i int) bool {
 	for ; i < len(segs); i++ {
-		if segs[i].Wildcard {
+		if segs[i].Wildcard || strings.Contains(segs[i].Key, "*") {
 			return true
 		}
 	}

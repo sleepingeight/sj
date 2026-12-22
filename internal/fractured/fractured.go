@@ -139,19 +139,20 @@ type tableColumn struct {
 	children   []tableColumn
 }
 
+// elementMetrics describes one analyzed element. Direct children live in the
+// analyzer's flat metrics arena, linked through the links arena, so a large
+// document costs one growing allocation instead of one slice per container.
 type elementMetrics struct {
 	complexity    int
 	inlineLen     int
 	childCount    int
-	canInline     bool
-	isUniform     bool
-	tableColumns  []tableColumn
 	tableRowWidth int
 	tableRowFull  int
-	children      []elementMetrics
+	tableColumns  []tableColumn
+	linkStart     int32
+	canInline     bool
+	isUniform     bool
 	scalarColType colType
-	arrayValues   []Value
-	objectFields  []objField
 }
 
 func estimateStringLength(s string) int {
@@ -306,7 +307,7 @@ func (a *fracturedAnalyzer) buildTableColumns(values []elemWithMetric, out *[]ta
 						*out,
 						tableColumn{key: k, hasKey: true, keyWidth: estimateStringLength(k)},
 					)
-					perColumn = append(perColumn, nil)
+					perColumn = append(perColumn, make([]elemWithMetric, 0, len(values)))
 					columnLastRow = append(columnLastRow, 0)
 				}
 				if columnLastRow[colIdx] == row {
@@ -316,8 +317,8 @@ func (a *fracturedAnalyzer) buildTableColumns(values []elemWithMetric, out *[]ta
 				}
 				columnLastRow[colIdx] = row
 				var fm *elementMetrics
-				if v.m != nil && fieldIdx < len(v.m.children) {
-					fm = &v.m.children[fieldIdx]
+				if v.m != nil && fieldIdx < v.m.childCount {
+					fm = a.childMetric(v.m, fieldIdx)
 				}
 				perColumn[colIdx] = append(perColumn[colIdx], elemWithMetric{el: val, m: fm})
 				fieldIdx++
@@ -336,11 +337,11 @@ func (a *fracturedAnalyzer) buildTableColumns(values []elemWithMetric, out *[]ta
 			for idx := range n {
 				for len(*out) <= idx {
 					*out = append(*out, tableColumn{})
-					perColumn = append(perColumn, nil)
+					perColumn = append(perColumn, make([]elemWithMetric, 0, len(values)))
 				}
 				var im *elementMetrics
-				if v.m != nil && idx < len(v.m.children) {
-					im = &v.m.children[idx]
+				if v.m != nil && idx < v.m.childCount {
+					im = a.childMetric(v.m, idx)
 				}
 				perColumn[idx] = append(perColumn[idx], elemWithMetric{el: v.el.At(idx), m: im})
 			}
@@ -448,21 +449,83 @@ func (a *fracturedAnalyzer) computeColumnsWidth(columns []tableColumn) int {
 }
 
 type fracturedAnalyzer struct {
-	opts Options
+	opts    Options
+	metrics arena[elementMetrics]
+	links   arena[int32]
+}
+
+// arenaBlock is the element count of one arena block.
+const arenaBlock = 512
+
+// arena stores a growing sequence in fixed blocks. The first few values stay
+// inline so small documents do not allocate, and later blocks never move, so
+// pointers into earlier blocks stay valid.
+type arena[T any] struct {
+	first  [8]T
+	blocks [][]T
+	n      int
+}
+
+// reserve makes room for count values and returns the first index.
+func (a *arena[T]) reserve(count int) int {
+	start := a.n
+	a.n += count
+	if a.n > len(a.first) {
+		need := (a.n - len(a.first) + arenaBlock - 1) / arenaBlock
+		for len(a.blocks) < need {
+			a.blocks = append(a.blocks, make([]T, arenaBlock))
+		}
+	}
+	return start
+}
+
+func (a *arena[T]) set(idx int, v T) {
+	if idx < len(a.first) {
+		a.first[idx] = v
+		return
+	}
+	rest := idx - len(a.first)
+	a.blocks[rest/arenaBlock][rest%arenaBlock] = v
+}
+
+func (a *arena[T]) at(idx int) *T {
+	if idx < len(a.first) {
+		return &a.first[idx]
+	}
+	rest := idx - len(a.first)
+	return &a.blocks[rest/arenaBlock][rest%arenaBlock]
+}
+
+// newMetric appends one metric slot and returns its arena index.
+func (a *fracturedAnalyzer) newMetric(m elementMetrics) int32 {
+	idx := a.metrics.reserve(1)
+	a.metrics.set(idx, m)
+	return int32(idx)
+}
+
+// metric returns the metric at an arena index.
+func (a *fracturedAnalyzer) metric(idx int32) *elementMetrics {
+	return a.metrics.at(int(idx))
+}
+
+// childMetric returns the i-th direct child metric of m, or emptyMetrics.
+func (a *fracturedAnalyzer) childMetric(m *elementMetrics, i int) *elementMetrics {
+	if m == nil || i < 0 || i >= m.childCount {
+		return &emptyMetrics
+	}
+	return a.metrics.at(int(*a.links.at(int(m.linkStart) + i)))
 }
 
 func (a *fracturedAnalyzer) checkArrayUniformity(
-	elems []Value,
-	metrics *elementMetrics,
+	e Value,
+	self int32,
 	depth int,
 ) bool {
-	values := make([]elemWithMetric, 0, len(elems))
-	for i, e := range elems {
-		var rm *elementMetrics
-		if i < len(metrics.children) {
-			rm = &metrics.children[i]
-		}
-		values = append(values, elemWithMetric{el: e, m: rm})
+	metrics := a.metric(self)
+	n := e.Len()
+	values := make([]elemWithMetric, 0, n)
+	for i := range n {
+		values = append(values, elemWithMetric{el: e.At(i), m: a.childMetric(metrics, i)})
 	}
 	a.buildTableColumns(values, &metrics.tableColumns)
 	if len(metrics.tableColumns) == 0 {
@@ -519,25 +582,35 @@ func (*fracturedAnalyzer) analyzeScalar(e Value) elementMetrics {
 	return m
 }
 
-func (a *fracturedAnalyzer) analyzeArray(elems []Value, depth int) elementMetrics {
-	m := elementMetrics{complexity: 1, inlineLen: 2, childCount: len(elems), arrayValues: elems}
-	m.children = make([]elementMetrics, len(elems))
+func (a *fracturedAnalyzer) analyzeArray(e Value, depth int) int32 {
+	n := e.Len()
+	linkStart := int32(a.links.reserve(n))
+	self := a.newMetric(elementMetrics{
+		complexity: 1,
+		inlineLen:  2,
+		childCount: n,
+		linkStart:  linkStart,
+	})
+	inlineLen := 2
 	maxChild := 0
-	for ci, child := range elems {
+	for ci := range n {
 		if ci > 0 {
 			if a.opts.CommaPadding {
-				m.inlineLen += 2
+				inlineLen += 2
 			} else {
-				m.inlineLen += 1
+				inlineLen++
 			}
 		}
-		cm := a.analyzeElement(child, depth+1)
-		m.inlineLen += cm.inlineLen
+		cmIdx := a.analyzeElement(e.At(ci), depth+1)
+		a.links.set(int(linkStart)+ci, cmIdx)
+		cm := a.metric(cmIdx)
+		inlineLen += cm.inlineLen
 		if cm.complexity > maxChild {
 			maxChild = cm.complexity
 		}
-		m.children[ci] = cm
 	}
+	m := a.metric(self)
+	m.inlineLen = inlineLen
 	m.complexity = 1 + maxChild
 	usePadding := a.opts.SimpleBracketPadding
 	if maxChild >= 1 {
@@ -550,41 +623,46 @@ func (a *fracturedAnalyzer) analyzeArray(elems []Value, depth int) elementMetric
 	wantsTable := (a.opts.EnableTableFormat && maxChild <= a.opts.MaxTableRowComplexity) ||
 		(a.opts.EnableCompactMultiline && maxChild <= a.opts.MaxCompactArrayComplexity)
 	if wantsTable {
-		m.isUniform = a.checkArrayUniformity(elems, &m, depth)
+		m.isUniform = a.checkArrayUniformity(e, self, depth)
 	}
-	return m
+	return self
 }
 
-type objField struct {
-	key string
-	val Value
-}
-
-func (a *fracturedAnalyzer) analyzeObject(fields []objField, depth int) elementMetrics {
-	m := elementMetrics{complexity: 1, inlineLen: 2, childCount: len(fields), objectFields: fields}
-	m.children = make([]elementMetrics, len(fields))
+func (a *fracturedAnalyzer) analyzeObject(e Value, depth int) int32 {
+	n := e.Len()
+	linkStart := int32(a.links.reserve(n))
+	self := a.newMetric(elementMetrics{
+		complexity: 1,
+		inlineLen:  2,
+		childCount: n,
+		linkStart:  linkStart,
+	})
+	inlineLen := 2
 	maxChild := 0
-	for ci, f := range fields {
+	for ci := range n {
 		if ci > 0 {
 			if a.opts.CommaPadding {
-				m.inlineLen += 2
+				inlineLen += 2
 			} else {
-				m.inlineLen += 1
+				inlineLen++
 			}
 		}
-		m.inlineLen += estimateStringLength(f.key)
+		inlineLen += estimateStringLength(e.Key(ci))
 		if a.opts.ColonPadding {
-			m.inlineLen += 2
+			inlineLen += 2
 		} else {
-			m.inlineLen += 1
+			inlineLen++
 		}
-		cm := a.analyzeElement(f.val, depth+1)
-		m.inlineLen += cm.inlineLen
+		cmIdx := a.analyzeElement(e.At(ci), depth+1)
+		a.links.set(int(linkStart)+ci, cmIdx)
+		cm := a.metric(cmIdx)
+		inlineLen += cm.inlineLen
 		if cm.complexity > maxChild {
 			maxChild = cm.complexity
 		}
-		m.children[ci] = cm
 	}
+	m := a.metric(self)
+	m.inlineLen = inlineLen
 	m.complexity = 1 + maxChild
 	usePadding := a.opts.SimpleBracketPadding
 	if maxChild >= 1 {
@@ -594,36 +672,18 @@ func (a *fracturedAnalyzer) analyzeObject(fields []objField, depth int) elementM
 		m.inlineLen += 2
 	}
 	m.canInline = m.complexity <= a.opts.MaxInlineComplexity
-	return m
+	return self
 }
 
-func (a *fracturedAnalyzer) analyzeElement(e Value, depth int) elementMetrics {
+func (a *fracturedAnalyzer) analyzeElement(e Value, depth int) int32 {
 	switch e.Kind() {
 	case KindArray:
-		return a.analyzeArray(collectArrayElements(e), depth)
+		return a.analyzeArray(e, depth)
 	case KindObject:
-		return a.analyzeObject(collectObjectFields(e), depth)
+		return a.analyzeObject(e, depth)
 	default:
-		return a.analyzeScalar(e)
+		return a.newMetric(a.analyzeScalar(e))
 	}
-}
-
-func collectArrayElements(v Value) []Value {
-	n := v.Len()
-	out := make([]Value, n)
-	for i := range out {
-		out[i] = v.At(i)
-	}
-	return out
-}
-
-func collectObjectFields(v Value) []objField {
-	n := v.Len()
-	out := make([]objField, n)
-	for i := range out {
-		out[i] = objField{key: v.Key(i), val: v.At(i)}
-	}
-	return out
 }
 
 type layoutMode int
@@ -635,13 +695,13 @@ const (
 	layoutExpanded
 )
 
-func decideLayout(
+func (b *fracturedBuilder) decideLayout(
 	m *elementMetrics,
 	depth int,
-	opts Options,
 	hasTrailingComma bool,
 	keyWidth int,
 ) layoutMode {
+	opts := b.opts
 	if m.childCount == 0 {
 		return layoutSingleLine
 	}
@@ -670,8 +730,8 @@ func decideLayout(
 			avgItem = m.tableRowFull + commaWidth
 		} else {
 			sum := 0
-			for i := range m.children {
-				sum += m.children[i].inlineLen
+			for i := range m.childCount {
+				sum += b.childMetricsAt(m, i).inlineLen
 			}
 			avgItem = commaWidth + sum/m.childCount
 		}
@@ -737,20 +797,6 @@ func (f *fracturedFormatter) shouldBreakLine(upcoming int) bool {
 
 func (f *fracturedFormatter) comma() { f.buf = append(f.buf, ',') }
 
-func arrayValuesFor(e Value, m *elementMetrics) []Value {
-	if m != nil && m.arrayValues != nil {
-		return m.arrayValues
-	}
-	return collectArrayElements(e)
-}
-
-func objectFieldsFor(e Value, m *elementMetrics) []objField {
-	if m != nil && m.objectFields != nil {
-		return m.objectFields
-	}
-	return collectObjectFields(e)
-}
-
 func metricOrEmpty(m *elementMetrics) *elementMetrics {
 	if m != nil {
 		return m
@@ -758,11 +804,8 @@ func metricOrEmpty(m *elementMetrics) *elementMetrics {
 	return &emptyMetrics
 }
 
-func childMetricsAt(m *elementMetrics, idx int) *elementMetrics {
-	if m != nil && idx < len(m.children) {
-		return &m.children[idx]
-	}
-	return &emptyMetrics
+func (b *fracturedBuilder) childMetricsAt(m *elementMetrics, idx int) *elementMetrics {
+	return b.analyzer.childMetric(m, idx)
 }
 
 var emptyMetrics elementMetrics
@@ -857,9 +900,9 @@ func (b *fracturedBuilder) formatScalar(e Value) {
 func (b *fracturedBuilder) formatElementInline(e Value, m *elementMetrics) {
 	switch e.Kind() {
 	case KindArray:
-		b.formatArrayInline(arrayValuesFor(e, m), m)
+		b.formatArrayInline(e, m)
 	case KindObject:
-		b.formatObjectInline(objectFieldsFor(e, m), m)
+		b.formatObjectInline(e, m)
 	default:
 		b.formatScalar(e)
 	}
@@ -874,9 +917,9 @@ func (b *fracturedBuilder) formatElement(
 ) {
 	switch e.Kind() {
 	case KindArray:
-		b.formatArray(arrayValuesFor(e, m), m, depth, hasTrailingComma, keyWidth)
+		b.formatArray(e, m, depth, hasTrailingComma, keyWidth)
 	case KindObject:
-		b.formatObject(objectFieldsFor(e, m), m, depth, hasTrailingComma, keyWidth)
+		b.formatObject(e, m, depth, hasTrailingComma, keyWidth)
 	default:
 		b.formatScalar(e)
 	}
@@ -888,13 +931,13 @@ func (b *fracturedBuilder) scopedSingleLine() func() {
 	return func() { b.format.mode = prev }
 }
 
-func (b *fracturedBuilder) formatArrayInline(elems []Value, m *elementMetrics) {
+func (b *fracturedBuilder) formatArrayInline(e Value, m *elementMetrics) {
 	restore := b.scopedSingleLine()
 	defer restore()
 	b.format.buf = append(b.format.buf, '[')
 	empty := true
 	first := true
-	for i, e := range elems {
+	for i := range e.Len() {
 		empty = false
 		if !first {
 			b.format.comma()
@@ -905,7 +948,7 @@ func (b *fracturedBuilder) formatArrayInline(elems []Value, m *elementMetrics) {
 			b.format.printSpace()
 		}
 		first = false
-		b.formatElementInline(e, childMetricsAt(m, i))
+		b.formatElementInline(e.At(i), b.childMetricsAt(m, i))
 	}
 	if b.bracketPaddingFor(m) && !empty {
 		b.format.printSpace()
@@ -913,13 +956,13 @@ func (b *fracturedBuilder) formatArrayInline(elems []Value, m *elementMetrics) {
 	b.format.buf = append(b.format.buf, ']')
 }
 
-func (b *fracturedBuilder) formatObjectInline(fields []objField, m *elementMetrics) {
+func (b *fracturedBuilder) formatObjectInline(e Value, m *elementMetrics) {
 	restore := b.scopedSingleLine()
 	defer restore()
 	b.format.buf = append(b.format.buf, '{')
 	empty := true
 	first := true
-	for i, f := range fields {
+	for i := range e.Len() {
 		empty = false
 		if !first {
 			b.format.comma()
@@ -930,12 +973,12 @@ func (b *fracturedBuilder) formatObjectInline(fields []objField, m *elementMetri
 			b.format.printSpace()
 		}
 		first = false
-		b.format.buf = appendJSONString(b.format.buf, f.key)
+		b.format.buf = appendJSONString(b.format.buf, e.Key(i))
 		b.format.buf = append(b.format.buf, ':')
 		if b.opts.ColonPadding {
 			b.format.printSpace()
 		}
-		b.formatElementInline(f.val, childMetricsAt(m, i))
+		b.formatElementInline(e.At(i), b.childMetricsAt(m, i))
 	}
 	if b.bracketPaddingFor(m) && !empty {
 		b.format.printSpace()
@@ -944,45 +987,45 @@ func (b *fracturedBuilder) formatObjectInline(fields []objField, m *elementMetri
 }
 
 func (b *fracturedBuilder) formatArray(
-	elems []Value,
+	e Value,
 	m *elementMetrics,
 	depth int,
 	hasTrailingComma bool,
 	keyWidth int,
 ) {
-	switch decideLayout(m, depth, b.opts, hasTrailingComma, keyWidth) {
+	switch b.decideLayout(m, depth, hasTrailingComma, keyWidth) {
 	case layoutSingleLine:
-		b.formatArrayInline(elems, m)
+		b.formatArrayInline(e, m)
 	case layoutCompactMultiline:
-		b.formatArrayCompactMultiline(elems, m, depth)
+		b.formatArrayCompactMultiline(e, m, depth)
 	case layoutTable:
-		b.formatArrayAsTable(elems, m, depth)
+		b.formatArrayAsTable(e, m, depth)
 	default:
-		b.formatArrayExpanded(elems, m, depth)
+		b.formatArrayExpanded(e, m, depth)
 	}
 }
 
 func (b *fracturedBuilder) formatObject(
-	fields []objField,
+	e Value,
 	m *elementMetrics,
 	depth int,
 	hasTrailingComma bool,
 	keyWidth int,
 ) {
-	if decideLayout(m, depth, b.opts, hasTrailingComma, keyWidth) == layoutSingleLine {
-		b.formatObjectInline(fields, m)
+	if b.decideLayout(m, depth, hasTrailingComma, keyWidth) == layoutSingleLine {
+		b.formatObjectInline(e, m)
 	} else {
-		b.formatObjectExpanded(fields, m, depth)
+		b.formatObjectExpanded(e, m, depth)
 	}
 }
 
 func (b *fracturedBuilder) formatArrayCompactMultiline(
-	elems []Value,
+	e Value,
 	m *elementMetrics,
 	depth int,
 ) {
 	if m.isUniform {
-		b.formatArrayCompactAligned(elems, m, depth)
+		b.formatArrayCompactAligned(e, m, depth)
 		return
 	}
 	b.format.buf = append(b.format.buf, '[')
@@ -990,8 +1033,9 @@ func (b *fracturedBuilder) formatArrayCompactMultiline(
 	b.format.printIndents(depth + 1)
 	first := true
 	prevExpanded := false
-	for i, e := range elems {
-		cm := childMetricsAt(m, i)
+	for i := range e.Len() {
+		item := e.At(i)
+		cm := b.childMetricsAt(m, i)
 		isLast := i+1 == m.childCount
 		if !first {
 			b.format.comma()
@@ -1011,15 +1055,15 @@ func (b *fracturedBuilder) formatArrayCompactMultiline(
 			}
 		}
 		first = false
-		itemLayout := decideLayout(cm, depth+1, b.opts, !isLast, 0)
+		itemLayout := b.decideLayout(cm, depth+1, !isLast, 0)
 		itemFits := itemLayout == layoutSingleLine
 		if itemFits {
 			restore := b.scopedSingleLine()
-			b.formatElement(e, cm, depth+1, !isLast, 0)
+			b.formatElement(item, cm, depth+1, !isLast, 0)
 			restore()
 			b.format.trackLineLength(cm.inlineLen)
 		} else {
-			b.formatElement(e, cm, depth+1, !isLast, 0)
+			b.formatElement(item, cm, depth+1, !isLast, 0)
 		}
 		prevExpanded = !itemFits
 	}
@@ -1028,7 +1072,7 @@ func (b *fracturedBuilder) formatArrayCompactMultiline(
 	b.format.buf = append(b.format.buf, ']')
 }
 
-func (b *fracturedBuilder) formatArrayCompactAligned(elems []Value, m *elementMetrics, depth int) {
+func (b *fracturedBuilder) formatArrayCompactAligned(e Value, m *elementMetrics, depth int) {
 	columns := m.tableColumns
 	b.format.buf = append(b.format.buf, '[')
 	b.format.printNewline()
@@ -1044,7 +1088,8 @@ func (b *fracturedBuilder) formatArrayCompactAligned(elems []Value, m *elementMe
 	}
 	remaining := available
 	first := true
-	for i, e := range elems {
+	for i := range e.Len() {
+		item := e.At(i)
 		needsComma := i+1 < m.childCount
 		spaceNeeded := m.tableRowFull
 		if needsComma {
@@ -1060,11 +1105,11 @@ func (b *fracturedBuilder) formatArrayCompactAligned(elems []Value, m *elementMe
 			}
 		}
 		first = false
-		rm := childMetricsAt(m, i)
+		rm := b.childMetricsAt(m, i)
 		if len(columns) == 0 {
-			b.formatTableScalarRow(e, rm, m.tableRowFull, m.scalarColType)
+			b.formatTableScalarRow(item, rm, m.tableRowFull, m.scalarColType)
 		} else {
-			b.formatTableRow(e, rm, columns, depth+1)
+			b.formatTableRow(item, rm, columns, depth+1)
 		}
 		if needsComma {
 			b.format.comma()
@@ -1080,27 +1125,28 @@ func (b *fracturedBuilder) formatArrayCompactAligned(elems []Value, m *elementMe
 	b.format.buf = append(b.format.buf, ']')
 }
 
-func (b *fracturedBuilder) formatArrayAsTable(elems []Value, m *elementMetrics, depth int) {
+func (b *fracturedBuilder) formatArrayAsTable(e Value, m *elementMetrics, depth int) {
 	if !m.isUniform {
-		b.formatArrayExpanded(elems, m, depth)
+		b.formatArrayExpanded(e, m, depth)
 		return
 	}
 	columns := m.tableColumns
 	b.format.buf = append(b.format.buf, '[')
 	b.format.printNewline()
 	firstRow := true
-	for i, e := range elems {
+	for i := range e.Len() {
+		item := e.At(i)
 		if !firstRow {
 			b.format.comma()
 			b.format.printNewline()
 		}
 		firstRow = false
 		b.format.printIndents(depth + 1)
-		rm := childMetricsAt(m, i)
+		rm := b.childMetricsAt(m, i)
 		if len(columns) == 0 {
-			b.formatTableScalarRow(e, rm, m.tableRowWidth, m.scalarColType)
+			b.formatTableScalarRow(item, rm, m.tableRowWidth, m.scalarColType)
 		} else {
-			b.formatTableRow(e, rm, columns, depth+1)
+			b.formatTableRow(item, rm, columns, depth+1)
 		}
 	}
 	b.format.printNewline()
@@ -1108,11 +1154,11 @@ func (b *fracturedBuilder) formatArrayAsTable(elems []Value, m *elementMetrics, 
 	b.format.buf = append(b.format.buf, ']')
 }
 
-func (b *fracturedBuilder) formatArrayExpanded(elems []Value, m *elementMetrics, depth int) {
+func (b *fracturedBuilder) formatArrayExpanded(e Value, m *elementMetrics, depth int) {
 	b.format.buf = append(b.format.buf, '[')
 	empty := true
 	first := true
-	for i, e := range elems {
+	for i := range e.Len() {
 		empty = false
 		if !first {
 			b.format.comma()
@@ -1121,7 +1167,7 @@ func (b *fracturedBuilder) formatArrayExpanded(elems []Value, m *elementMetrics,
 		b.format.printNewline()
 		b.format.printIndents(depth + 1)
 		isLast := i+1 == m.childCount
-		b.formatElement(e, childMetricsAt(m, i), depth+1, !isLast, 0)
+		b.formatElement(e.At(i), b.childMetricsAt(m, i), depth+1, !isLast, 0)
 	}
 	if !empty {
 		b.format.printNewline()
@@ -1130,11 +1176,11 @@ func (b *fracturedBuilder) formatArrayExpanded(elems []Value, m *elementMetrics,
 	b.format.buf = append(b.format.buf, ']')
 }
 
-func (b *fracturedBuilder) formatObjectExpanded(fields []objField, m *elementMetrics, depth int) {
+func (b *fracturedBuilder) formatObjectExpanded(e Value, m *elementMetrics, depth int) {
 	b.format.buf = append(b.format.buf, '{')
 	empty := true
 	first := true
-	for i, f := range fields {
+	for i := range e.Len() {
 		empty = false
 		if !first {
 			b.format.comma()
@@ -1142,17 +1188,18 @@ func (b *fracturedBuilder) formatObjectExpanded(fields []objField, m *elementMet
 		first = false
 		b.format.printNewline()
 		b.format.printIndents(depth + 1)
-		b.format.buf = appendJSONString(b.format.buf, f.key)
+		key := e.Key(i)
+		b.format.buf = appendJSONString(b.format.buf, key)
 		b.format.buf = append(b.format.buf, ':')
 		if b.opts.ColonPadding {
 			b.format.printSpace()
 		}
 		isLast := i+1 == m.childCount
-		keyWidth := estimateStringLength(f.key) + 1
+		keyWidth := estimateStringLength(key) + 1
 		if b.opts.ColonPadding {
 			keyWidth++
 		}
-		b.formatElement(f.val, childMetricsAt(m, i), depth+1, !isLast, keyWidth)
+		b.formatElement(e.At(i), b.childMetricsAt(m, i), depth+1, !isLast, keyWidth)
 	}
 	if !empty {
 		b.format.printNewline()
@@ -1251,14 +1298,14 @@ func (b *fracturedBuilder) formatTableRowColumns(
 				subMetrics := valueMetrics[colIdx]
 				if column.typ == colObject {
 					b.formatTableObjectRow(
-						objectFieldsFor(values[colIdx], subMetrics),
+						values[colIdx],
 						subMetrics,
 						column.children,
 						depth,
 					)
 				} else {
 					b.formatTableArrayRow(
-						arrayValuesFor(values[colIdx], subMetrics),
+						values[colIdx],
 						subMetrics,
 						column.children,
 						depth,
@@ -1308,7 +1355,7 @@ func (b *fracturedBuilder) formatTableRowColumns(
 }
 
 func (b *fracturedBuilder) formatTableObjectRow(
-	fields []objField,
+	e Value,
 	rowMetrics *elementMetrics,
 	columns []tableColumn,
 	depth int,
@@ -1316,13 +1363,14 @@ func (b *fracturedBuilder) formatTableObjectRow(
 	numColumns := len(columns)
 	found, values, valueMetrics := b.pushTableRowScratch(numColumns)
 	defer b.popTableRowScratch()
+	n := e.Len()
 	for colIdx := range numColumns {
-		for fi, f := range fields {
-			if f.key == columns[colIdx].key {
+		for fi := range n {
+			if e.Key(fi) == columns[colIdx].key {
 				found[colIdx] = true
-				values[colIdx] = f.val
-				if rowMetrics != nil && fi < len(rowMetrics.children) {
-					valueMetrics[colIdx] = &rowMetrics.children[fi]
+				values[colIdx] = e.At(fi)
+				if rowMetrics != nil && fi < rowMetrics.childCount {
+					valueMetrics[colIdx] = b.childMetricsAt(rowMetrics, fi)
 				}
 				break
 			}
@@ -1349,7 +1397,7 @@ func (b *fracturedBuilder) formatTableObjectRow(
 }
 
 func (b *fracturedBuilder) formatTableArrayRow(
-	elems []Value,
+	e Value,
 	rowMetrics *elementMetrics,
 	columns []tableColumn,
 	depth int,
@@ -1357,14 +1405,12 @@ func (b *fracturedBuilder) formatTableArrayRow(
 	numColumns := len(columns)
 	found, values, valueMetrics := b.pushTableRowScratch(numColumns)
 	defer b.popTableRowScratch()
-	for idx, item := range elems {
-		if idx >= numColumns {
-			break
-		}
+	n := min(e.Len(), numColumns)
+	for idx := range n {
 		found[idx] = true
-		values[idx] = item
-		if rowMetrics != nil && idx < len(rowMetrics.children) {
-			valueMetrics[idx] = &rowMetrics.children[idx]
+		values[idx] = e.At(idx)
+		if rowMetrics != nil && idx < rowMetrics.childCount {
+			valueMetrics[idx] = b.childMetricsAt(rowMetrics, idx)
 		}
 	}
 	nested := tableRowIsNested(columns)
@@ -1394,9 +1440,9 @@ func (b *fracturedBuilder) formatTableRow(
 	depth int,
 ) {
 	if e.Kind() == KindArray {
-		b.formatTableArrayRow(arrayValuesFor(e, rm), rm, columns, depth)
+		b.formatTableArrayRow(e, rm, columns, depth)
 	} else if e.Kind() == KindObject {
-		b.formatTableObjectRow(objectFieldsFor(e, rm), rm, columns, depth)
+		b.formatTableObjectRow(e, rm, columns, depth)
 	}
 }
 
@@ -1405,9 +1451,23 @@ func (b *fracturedBuilder) formatTableRow(
 // Reusing dst capacity avoids output-buffer growth.
 func AppendFormat(dst []byte, v Value, opts Options) []byte {
 	b := newFracturedBuilder(opts)
-	m := b.analyzer.analyzeElement(v, 0)
+	if k := v.Kind(); k != KindArray && k != KindObject {
+		b.format.buf = slices.Grow(dst, 64)
+		b.formatScalar(v)
+		return b.format.buf
+	}
+	return appendFormatContainer(dst, v, b)
+}
+
+// appendFormatContainer runs the analyzer and formatter for container values.
+// It is out of line so the scalar path keeps its builder on the stack.
+//
+//go:noinline
+func appendFormatContainer(dst []byte, v Value, b fracturedBuilder) []byte {
+	root := b.analyzer.analyzeElement(v, 0)
+	m := b.analyzer.metric(root)
 	b.format.buf = slices.Grow(dst, m.inlineLen+32)
-	b.formatElement(v, &m, 0, false, 0)
+	b.formatElement(v, m, 0, false, 0)
 	return b.format.buf
 }
 

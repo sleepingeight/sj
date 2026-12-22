@@ -10,11 +10,28 @@ import (
 	sjstrings "github.com/sleepingeight/sj/internal/strings"
 )
 
+// hasEscapeWord reports '"', '\\', or a control byte below 0x20 in w by
+// setting 0x80 in the matching byte lanes. A lane next to a match can be set
+// too, so callers that need exact positions use stage1.HasEscapeWord. The
+// single-expression form is cheaper than composing stage1's per-class masks
+// in the builder's hot boolean checks.
+func hasEscapeWord(w uint64) uint64 {
+	const (
+		ones  = 0x0101010101010101
+		highs = 0x8080808080808080
+	)
+	q := w ^ (ones * '"')
+	b := w ^ (ones * '\\')
+	v := w & (ones * 0xe0)
+	ctrl := ^(((v & (ones * 0x7f)) + (ones * 0x7f)) | v) & highs
+	return (((q - ones) & ^q) | ((b - ones) & ^b) | ctrl) & highs
+}
+
 func jsonStringEncodedSize(s []byte) int {
 	n := 2
 	i := 0
 	for i+8 <= len(s) {
-		if stage1.HasEscapeWord(binary.LittleEndian.Uint64(s[i:i+8])) == 0 {
+		if hasEscapeWord(binary.LittleEndian.Uint64(s[i:i+8])) == 0 {
 			n += 8
 			i += 8
 			continue
@@ -62,7 +79,7 @@ func writePlainQuoted(p unsafe.Pointer, src unsafe.Pointer, n int) bool {
 		case n >= 8:
 			w0 := number.LoadLittle64(src)
 			w1 := number.LoadLittle64(unsafe.Add(src, n-8))
-			if stage1.HasEscapeWord(w0)|stage1.HasEscapeWord(w1) != 0 {
+			if hasEscapeWord(w0)|hasEscapeWord(w1) != 0 {
 				return false
 			}
 			*(*byte)(p) = '"'
@@ -75,7 +92,7 @@ func writePlainQuoted(p unsafe.Pointer, src unsafe.Pointer, n int) bool {
 			l0 := number.LoadLittle32(src)
 			l1 := number.LoadLittle32(unsafe.Add(src, n-4))
 			w := uint64(l0) | uint64(l1)<<32
-			if stage1.HasEscapeWord(w) != 0 {
+			if hasEscapeWord(w) != 0 {
 				return false
 			}
 			*(*byte)(p) = '"'
@@ -104,7 +121,7 @@ func writePlainQuoted(p unsafe.Pointer, src unsafe.Pointer, n int) bool {
 	w1 := number.LoadLittle64(unsafe.Add(src, 8))
 	if n <= 24 {
 		w2 := number.LoadLittle64(unsafe.Add(src, n-8))
-		if stage1.HasEscapeWord(w0)|stage1.HasEscapeWord(w1)|stage1.HasEscapeWord(w2) != 0 {
+		if hasEscapeWord(w0)|hasEscapeWord(w1)|hasEscapeWord(w2) != 0 {
 			return false
 		}
 		*(*byte)(p) = '"'
@@ -117,13 +134,13 @@ func writePlainQuoted(p unsafe.Pointer, src unsafe.Pointer, n int) bool {
 	}
 	w2 := number.LoadLittle64(unsafe.Add(src, n-16))
 	w3 := number.LoadLittle64(unsafe.Add(src, n-8))
-	if stage1.HasEscapeWord(
+	if hasEscapeWord(
 		w0,
-	)|stage1.HasEscapeWord(
+	)|hasEscapeWord(
 		w1,
-	)|stage1.HasEscapeWord(
+	)|hasEscapeWord(
 		w2,
-	)|stage1.HasEscapeWord(
+	)|hasEscapeWord(
 		w3,
 	) != 0 {
 		return false
@@ -170,7 +187,7 @@ func appendJSONStringString(dst []byte, s string) []byte {
 		case n >= 8:
 			w0 := number.LoadLittle64(src)
 			w1 := number.LoadLittle64(unsafe.Add(src, n-8))
-			if stage1.HasEscapeWord(w0)|stage1.HasEscapeWord(w1) == 0 {
+			if hasEscapeWord(w0)|hasEscapeWord(w1) == 0 {
 				*(*byte)(base) = '"'
 				q := unsafe.Add(base, 1)
 				number.PutLittle64(q, w0)
@@ -182,7 +199,7 @@ func appendJSONStringString(dst []byte, s string) []byte {
 			l0 := number.LoadLittle32(src)
 			l1 := number.LoadLittle32(unsafe.Add(src, n-4))
 			w := uint64(l0) | uint64(l1)<<32
-			if stage1.HasEscapeWord(w) == 0 {
+			if hasEscapeWord(w) == 0 {
 				*(*byte)(base) = '"'
 				q := unsafe.Add(base, 1)
 				number.PutLittle32(q, l0)
@@ -478,7 +495,7 @@ func appendPlainShortOne(base unsafe.Pointer, p int, s string) (int, bool) {
 	case l >= 8:
 		w0 := number.LoadLittle64(src)
 		w1 := number.LoadLittle64(unsafe.Add(src, l-8))
-		if stage1.HasEscapeWord(w0)|stage1.HasEscapeWord(w1) != 0 {
+		if hasEscapeWord(w0)|hasEscapeWord(w1) != 0 {
 			return p, false
 		}
 		*(*byte)(basep) = '"'
@@ -491,7 +508,7 @@ func appendPlainShortOne(base unsafe.Pointer, p int, s string) (int, bool) {
 		l0 := number.LoadLittle32(src)
 		l1 := number.LoadLittle32(unsafe.Add(src, l-4))
 		w := uint64(l0) | uint64(l1)<<32
-		if stage1.HasEscapeWord(w) != 0 {
+		if hasEscapeWord(w) != 0 {
 			return p, false
 		}
 		*(*byte)(basep) = '"'
@@ -549,7 +566,7 @@ func appendPlainShortArray(dst []byte, values []string, p, extra int) ([]byte, b
 			case l >= 8:
 				w0 := number.LoadLittle64(src)
 				w1 := number.LoadLittle64(unsafe.Add(src, l-8))
-				if stage1.HasEscapeWord(w0)|stage1.HasEscapeWord(w1) == 0 {
+				if hasEscapeWord(w0)|hasEscapeWord(w1) == 0 {
 					*(*byte)(basep) = '"'
 					q := unsafe.Add(basep, 1)
 					number.PutLittle64(q, w0)
@@ -562,7 +579,7 @@ func appendPlainShortArray(dst []byte, values []string, p, extra int) ([]byte, b
 				l0 := number.LoadLittle32(src)
 				l1 := number.LoadLittle32(unsafe.Add(src, l-4))
 				w := uint64(l0) | uint64(l1)<<32
-				if stage1.HasEscapeWord(w) == 0 {
+				if hasEscapeWord(w) == 0 {
 					*(*byte)(basep) = '"'
 					q := unsafe.Add(basep, 1)
 					number.PutLittle32(q, l0)
@@ -595,7 +612,7 @@ func appendPlainShortArray(dst []byte, values []string, p, extra int) ([]byte, b
 			w0 := number.LoadLittle64(src)
 			w1 := number.LoadLittle64(unsafe.Add(src, 8))
 			w2 := number.LoadLittle64(unsafe.Add(src, l-8))
-			if stage1.HasEscapeWord(w0)|stage1.HasEscapeWord(w1)|stage1.HasEscapeWord(w2) == 0 {
+			if hasEscapeWord(w0)|hasEscapeWord(w1)|hasEscapeWord(w2) == 0 {
 				*(*byte)(basep) = '"'
 				q := unsafe.Add(basep, 1)
 				number.PutLittle64(q, w0)
@@ -610,13 +627,13 @@ func appendPlainShortArray(dst []byte, values []string, p, extra int) ([]byte, b
 			w1 := number.LoadLittle64(unsafe.Add(src, 8))
 			w2 := number.LoadLittle64(unsafe.Add(src, l-16))
 			w3 := number.LoadLittle64(unsafe.Add(src, l-8))
-			if stage1.HasEscapeWord(
+			if hasEscapeWord(
 				w0,
-			)|stage1.HasEscapeWord(
+			)|hasEscapeWord(
 				w1,
-			)|stage1.HasEscapeWord(
+			)|hasEscapeWord(
 				w2,
-			)|stage1.HasEscapeWord(
+			)|hasEscapeWord(
 				w3,
 			) == 0 {
 				*(*byte)(basep) = '"'
@@ -698,6 +715,8 @@ func appendPlainShortArray(dst []byte, values []string, p, extra int) ([]byte, b
 // appendPlainLongArray writes an array of plain strings, each longer than
 // 32 bytes, into the capacity reserved by appendJSONStringArray. An escape
 // makes it return false and the caller uses the general writer.
+//
+//nolint:unused // used by the amd64 and fallback long-array seams.
 func appendPlainLongArray(dst []byte, values []string, p int) ([]byte, bool) {
 	base := unsafe.Pointer(unsafe.SliceData(dst))
 	*(*byte)(unsafe.Add(base, p)) = '['
@@ -859,7 +878,7 @@ func appendJSONStringArray(dst []byte, values []string) ([]byte, bool) {
 			w0 := number.LoadLittle64(src)
 			w1 := number.LoadLittle64(unsafe.Add(src, 8))
 			w2 := number.LoadLittle64(unsafe.Add(src, l-8))
-			if stage1.HasEscapeWord(w0)|stage1.HasEscapeWord(w1)|stage1.HasEscapeWord(w2) == 0 {
+			if hasEscapeWord(w0)|hasEscapeWord(w1)|hasEscapeWord(w2) == 0 {
 				basep := unsafe.Add(base, p)
 				*(*byte)(basep) = '"'
 				q := unsafe.Add(basep, 1)

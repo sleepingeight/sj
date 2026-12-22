@@ -1,4 +1,4 @@
-//go:build arm64
+//go:build arm64 || amd64
 
 package stage1
 
@@ -40,8 +40,16 @@ func scanIndexesWithBackslashFast(
 	b []byte,
 	n int,
 	indexes []uint32,
+	st *scanState,
 ) ([]uint32, bool, error) {
+	if st == nil {
+		st = &scanState{}
+	}
 	if idx, saw, handled, err := tryTinyIndexes(b, n, indexes); handled {
+		st.sawBackslash = saw
+		if st.braces != nil {
+			st.braceOK = false
+		}
 		return idx, saw, err
 	}
 	b = b[:n]
@@ -67,6 +75,7 @@ func scanIndexesWithBackslashFast(
 			if inString {
 				if c < 0x20 {
 					idx = append(idx, local[:m]...)
+					st.sawBackslash = sawBackslash
 					return idx, sawBackslash,
 						sjerr.At(sjerr.CodeUnescapedChars, int64(off))
 				}
@@ -85,21 +94,18 @@ func scanIndexesWithBackslashFast(
 				prevScalar = false
 				continue
 			}
-			switch {
-			case c == '"':
+			switch c {
+			case '"':
 				local[m] = uint32(off)
 				m++
 				inString = true
 				prevScalar = false
-			case c == ' ' || c == '\t' || c == '\n' || c == '\r':
+			case ' ', '\t', '\n', '\r':
 				prevScalar = false
-			case c == '[' || c == ']' || c == '{' || c == '}' || c == ',' || c == ':':
+			case '[', ']', '{', '}', ',', ':':
 				local[m] = uint32(off)
 				m++
 				prevScalar = false
-			case c < 0x20:
-				idx = append(idx, local[:m]...)
-				return idx, sawBackslash, sjerr.At(sjerr.CodeTape, int64(off))
 			default:
 				if !prevScalar {
 					local[m] = uint32(off)
@@ -111,9 +117,14 @@ func scanIndexesWithBackslashFast(
 		if !fallback {
 			idx = append(idx, local[:m]...)
 			if inString {
+				st.sawBackslash = sawBackslash
 				return idx, sawBackslash,
 					sjerr.At(sjerr.CodeUnclosedString, int64(n))
 			}
+			if st.braces != nil {
+				st.braceOK = false
+			}
+			st.sawBackslash = sawBackslash
 			idx = append(idx, uint32(n), uint32(n))
 			return idx, sawBackslash, nil
 		}
@@ -125,6 +136,14 @@ func scanIndexesWithBackslashFast(
 	if archPaddedBlockScan && n > 0 && n <= 512 && cap(idx)-len(idx) >= nb*64 {
 		state := encodeScanState(inString, prevScalar, escaped)
 		dst := idx[:nb*64]
+		var vs *uint64
+		if st.validate {
+			vs = &st.vstate[0]
+		}
+		var bo *uint64
+		if st.braces != nil && len(st.braces) >= 2*nb {
+			bo = &st.braces[0]
+		}
 		consumed, written, nextState := archScanPaddedBlocks(
 			b,
 			n,
@@ -132,6 +151,9 @@ func scanIndexesWithBackslashFast(
 			dst,
 			state,
 			0,
+			vs,
+			st.padScratch,
+			bo,
 		)
 		if consumed > 0 {
 			idx = idx[:written]
@@ -142,6 +164,7 @@ func scanIndexesWithBackslashFast(
 				&escaped,
 				&sawBackslash,
 			)
+			st.noteArchState(nextState)
 			blk = consumed
 		}
 	}
@@ -157,12 +180,22 @@ func scanIndexesWithBackslashFast(
 			}
 			state := encodeScanState(inString, prevScalar, escaped)
 			dst := idx[len(idx) : len(idx)+blocks*64]
+			var vs *uint64
+			if st.validate {
+				vs = &st.vstate[0]
+			}
+			var bo *uint64
+			if st.braces != nil && len(st.braces) >= 2*(blk+blocks) {
+				bo = &st.braces[blk*2]
+			}
 			consumed, written, nextState := archScanCleanBlocks(
 				b,
 				dst,
 				blocks,
 				state,
 				base,
+				vs,
+				bo,
 			)
 			if consumed > 0 {
 				idx = idx[:len(idx)+written]
@@ -173,11 +206,20 @@ func scanIndexesWithBackslashFast(
 					&escaped,
 					&sawBackslash,
 				)
+				st.noteArchState(nextState)
 				blk += consumed
 				continue
 			}
 		}
 		if archPaddedTailScan && blk == nb-1 && n-base < 64 {
+			var vs *uint64
+			if st.validate {
+				vs = &st.vstate[0]
+			}
+			var bo *uint64
+			if st.braces != nil && len(st.braces) >= 2*(blk+1) {
+				bo = &st.braces[blk*2]
+			}
 			state := encodeScanState(inString, prevScalar, escaped)
 			tailLen := n - base
 			tail := b[base : base+tailLen]
@@ -191,6 +233,8 @@ func scanIndexesWithBackslashFast(
 					dst,
 					state,
 					base,
+					vs,
+					bo,
 				)
 				if consumed > 0 {
 					idx = idx[:len(idx)+written]
@@ -203,6 +247,8 @@ func scanIndexesWithBackslashFast(
 					tmp[:],
 					state,
 					base,
+					vs,
+					bo,
 				)
 				if consumed > 0 {
 					idx = append(idx, tmp[:written]...)
@@ -216,6 +262,7 @@ func scanIndexesWithBackslashFast(
 					&escaped,
 					&sawBackslash,
 				)
+				st.noteArchState(nextState)
 				blk += consumed
 				continue
 			}
@@ -228,6 +275,9 @@ func scanIndexesWithBackslashFast(
 			block = tail[:]
 		} else {
 			block = block[:64]
+		}
+		if st.validate {
+			st.fusedBroken = true
 		}
 		m := computeBlockMasks(block)
 		valid := min(n-base, 64)
@@ -269,7 +319,7 @@ func scanIndexesWithBackslashFast(
 			}
 			toEmit := unescapedQuotes | (operators & outside) | starts
 
-			badControls := controls & (insideBefore | ^whitespace)
+			badControls := controls & insideBefore
 			if badControls != 0 {
 				bad := bits.TrailingZeros64(badControls)
 				if backslashes&((uint64(1)<<uint(bad))-1) != 0 {
@@ -285,16 +335,22 @@ func scanIndexesWithBackslashFast(
 					idx = append(idx, uint32(base+i))
 					toEmit &= toEmit - 1
 				}
-				code := sjerr.CodeTape
-				if insideBefore&(uint64(1)<<uint(bad)) != 0 {
-					code = sjerr.CodeUnescapedChars
-				}
-				return idx, sawBackslash, sjerr.At(code, int64(base+bad))
+				st.sawBackslash = sawBackslash
+				return idx, sawBackslash, sjerr.At(sjerr.CodeUnescapedChars, int64(base+bad))
 			}
 			if backslashes != 0 {
 				sawBackslash = true
 			}
 
+			if st.braces != nil {
+				if blk*2+1 >= len(st.braces) {
+					st.braceOK = false
+				} else {
+					structural := toEmit
+					st.braces[blk*2] = structural
+					st.braces[blk*2+1] = braceMaskOf(operators&outside, block)
+				}
+			}
 			for toEmit != 0 {
 				i := bits.TrailingZeros64(toEmit)
 				idx = append(idx, uint32(base+i))
@@ -313,6 +369,9 @@ func scanIndexesWithBackslashFast(
 			continue
 		}
 
+		if st.braces != nil {
+			st.braceOK = false
+		}
 		for wi := range 8 {
 			pos := base + wi*8
 			if pos >= n {
@@ -333,6 +392,7 @@ func scanIndexesWithBackslashFast(
 				if inString {
 					if ctrl != 0 {
 						bad := pos + bits.TrailingZeros8(ctrl)
+						st.sawBackslash = sawBackslash
 						return idx, sawBackslash,
 							sjerr.At(sjerr.CodeUnescapedChars, int64(bad))
 					}
@@ -390,18 +450,16 @@ func scanIndexesWithBackslashFast(
 					prevScalar = false
 					continue
 				}
-				switch {
-				case c == '"':
+				switch c {
+				case '"':
 					idx = append(idx, uint32(off))
 					inString = true
 					prevScalar = false
-				case c == ' ' || c == '\t' || c == '\n' || c == '\r':
+				case ' ', '\t', '\n', '\r':
 					prevScalar = false
-				case c == '[' || c == ']' || c == '{' || c == '}' || c == ',' || c == ':':
+				case '[', ']', '{', '}', ',', ':':
 					idx = append(idx, uint32(off))
 					prevScalar = false
-				case c < 0x20:
-					return idx, sawBackslash, sjerr.At(sjerr.CodeTape, int64(off))
 				default:
 					if !prevScalar {
 						idx = append(idx, uint32(off))
@@ -413,9 +471,41 @@ func scanIndexesWithBackslashFast(
 		blk++
 	}
 
+	if st.validate {
+		if st.fusedBroken {
+			st.utf8Err = !validPrefixAllowIncomplete(b, n)
+		} else if st.vstate[2]|st.vstate[3] != 0 {
+			st.utf8Err = true
+		}
+	}
 	if inString {
+		// C++ trims a partial trailing rune before validating an unclosed
+		// string, so only a real error outranks UNCLOSED_STRING.
+		if st.validate && st.utf8Err {
+			if !validPrefixAllowIncomplete(b, n) {
+				return idx, sawBackslash, sjerr.Static(sjerr.CodeUTF8)
+			}
+			st.utf8Err = false
+		}
 		return idx, sawBackslash, sjerr.At(sjerr.CodeUnclosedString, int64(n))
 	}
+	if st.validate && st.utf8Err {
+		return idx, sawBackslash, sjerr.Static(sjerr.CodeUTF8)
+	}
+	st.sawBackslash = sawBackslash
 	idx = append(idx, uint32(n), uint32(n))
 	return idx, sawBackslash, nil
+}
+
+// braceMaskOf marks the brace and bracket operators in ops.
+func braceMaskOf(ops uint64, block []byte) uint64 {
+	var mask uint64
+	for ; ops != 0; ops &= ops - 1 {
+		bit := bits.TrailingZeros64(ops)
+		switch block[bit] {
+		case '{', '}', '[', ']':
+			mask |= uint64(1) << uint(bit)
+		}
+	}
+	return mask
 }

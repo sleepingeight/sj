@@ -39,3 +39,13 @@ func escapePlainRunPortable(src []byte, dst []byte) int {
 	}
 	return n
 }
+
+// DecodeSimpleEscapesFast decodes the quoted token b[ts:te] into dst when it
+// contains only simple one-byte escapes. ok=false means the caller must run
+// the general unescaper.
+func DecodeSimpleEscapesFast(b []byte, ts, te int, dst []byte) (int, bool) {
+	if ts < 0 || te > len(b) || ts+1 > te {
+		return 0, false
+	}
+	return decodeSimpleEscapesFast(b, ts, te, dst)
+}

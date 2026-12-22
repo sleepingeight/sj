@@ -4,6 +4,8 @@ package ondemand
 
 import "unsafe"
 
-// noEscapePtr is the x86-64 escape-analysis seam. The identity fallback stays
-// active until the x86 noescape helper replaces it.
-func noEscapePtr(p unsafe.Pointer) unsafe.Pointer { return p }
+// noEscapePtr returns p unchanged without letting escape analysis connect the
+// result back to the argument.
+//
+//go:noescape
+func noEscapePtr(p unsafe.Pointer) unsafe.Pointer

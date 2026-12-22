@@ -5,6 +5,7 @@ import (
 
 	"github.com/sleepingeight/sj"
 	"github.com/sleepingeight/sj/internal/sjerr"
+	"github.com/sleepingeight/sj/internal/stage1"
 	streampkg "github.com/sleepingeight/sj/internal/stream"
 	sjutf8 "github.com/sleepingeight/sj/internal/utf8"
 )
@@ -18,6 +19,7 @@ import (
 type DocumentStream struct {
 	parser         *Parser
 	parts          [][]byte
+	sources        [][]byte
 	next           int
 	truncatedBytes int
 	metadata       streampkg.Metadata
@@ -31,7 +33,17 @@ type DocumentStream struct {
 	input          []byte
 	padded         []byte
 	indexes        []uint32
+	streamErr      error
+	errOffset      int
 	doc            documentState
+	// docActive marks a document handed to the caller whose iterator state
+	// must be checked before the stream moves on, as C++ next_document does.
+	docActive bool
+	// stopped marks a stream that reported a document error and is done.
+	stopped bool
+	// deferredErr is reported on the call after the document that caused it,
+	// as C++ next_document reports the previous document's failure.
+	deferredErr error
 }
 
 // CurrentIndex returns the current document's byte offset in the stream input,
@@ -60,12 +72,39 @@ func (s *DocumentStream) SizeInBytes() int { return s.metadata.InputLen() }
 // Next parses the next document. It returns io.EOF when the stream is done.
 // After a document error, later calls return io.EOF.
 func (s *DocumentStream) Next() (*Document, error) {
+	if s.docActive {
+		s.docActive = false
+		it := &s.doc.it
+		if !it.isAlive() || it.err != sjerr.CodeOK {
+			code := it.err
+			if code == sjerr.CodeOK {
+				code = sjerr.CodeTape
+			}
+			s.stopped = true
+			s.metadata.MarkFailed()
+			return nil, errAt(code, it.errOff)
+		}
+	}
+	if s.deferredErr != nil {
+		err := s.deferredErr
+		s.deferredErr = nil
+		s.stopped = true
+		s.metadata.MarkFailed()
+		return nil, err
+	}
+	if s.stopped {
+		s.metadata.Finish()
+		s.releaseShared()
+		return nil, io.EOF
+	}
 	if s.lazyMode {
 		if !s.lazy.Fallback {
 			docs := s.lazy.Docs
 			next := s.lazy.DocNext
 			if uint(next) < uint(len(docs)) {
-				return s.parseLazyDoc(docs, next)
+				doc, err := s.parseLazyDoc(docs, next)
+				s.docActive = err == nil
+				return doc, err
 			}
 		}
 		return s.nextLazy()
@@ -79,6 +118,12 @@ func (s *DocumentStream) Next() (*Document, error) {
 		}
 	}
 	if s.next >= len(s.parts) {
+		if s.streamErr != nil {
+			err := publicError(s.streamErr)
+			s.streamErr = nil
+			s.metadata.SetFailedAt(s.errOffset)
+			return nil, err
+		}
 		s.metadata.Finish()
 		s.releaseShared()
 		return nil, io.EOF
@@ -87,14 +132,6 @@ func (s *DocumentStream) Next() (*Document, error) {
 	docIndex := s.next
 	s.next++
 	rawLen := len(raw)
-	if s.batchSize > 0 {
-		_, n := removeUTF8BOM(raw, rawLen)
-		if n > s.batchSize {
-			s.metadata.SetPart(raw, true)
-			s.next = len(s.parts)
-			return nil, staticError(sjerr.CodeCapacity)
-		}
-	}
 	offset := cap(s.input) - cap(raw)
 	paddedDoc := s.padded[offset : offset+rawLen+sj.Padding]
 	var err error
@@ -111,13 +148,46 @@ func (s *DocumentStream) Next() (*Document, error) {
 			var idx []uint32
 			idx, err = s.parser.scanPaddedInto(b, n, &s.doc.doc, &s.doc.it, s.indexes, false)
 			storeIndexSlice(&s.indexes, idx)
+			if err != nil && sj.CodeOf(err) == sj.CodeUTF8 {
+				// Rescan without UTF-8 validation: C++ hands the document
+				// out and its accessors report the encoding error.
+				if idx2, _, err2 := stage1.ScanIndexesWithOptions(
+					b, n, idx[:0], stage1.ScanOptions{PadScratch: &s.parser.padScratch},
+				); err2 == nil {
+					md := min(s.parser.MaxNestingDepth(), int(depthMask))
+					s.doc.it.reset(b, n, idx2, uint32(md))
+					setDocumentRoot(&s.doc.doc, &s.doc.it)
+					s.doc.it.err = sjerr.CodeUTF8
+					s.doc.it.errOff = -1
+					storeIndexSlice(&s.indexes, idx2)
+					err = nil
+				}
+			}
 		}
 	}
-	s.metadata.SetPart(raw, err != nil)
+	src := raw
+	if i := s.next - 1; i < len(s.sources) {
+		src = s.sources[i]
+	}
+	if err != nil && sj.CodeOf(err) == sj.CodeUTF8 && s.doc.it.b != nil {
+		// C++ hands the document out and lets its accessors report UTF-8.
+		s.doc.it.err = sjerr.CodeUTF8
+		s.doc.it.errOff = -1
+		err = nil
+	}
+	if err == nil {
+		// Every document of a stream is a view into a larger input.
+		s.doc.it.streaming = true
+	}
+	if err == nil && s.doc.it.streamRootUnclosed() {
+		s.deferredErr = errAt(sjerr.CodeIncompleteArrayOrObject, int64(s.doc.it.n))
+	}
+	s.metadata.SetPart(src, err != nil)
 	if err != nil {
 		s.next = len(s.parts)
 		return nil, err
 	}
+	s.docActive = true
 	return &s.doc.doc, nil
 }
 
@@ -182,6 +252,7 @@ func (s *DocumentStream) nextLazy() (*Document, error) {
 				s.lazy.FallbackNext = len(s.lazy.FallbackDoc)
 				return nil, err
 			}
+			s.docActive = true
 			return &s.doc.doc, nil
 		}
 		s.metadata.Finish()
@@ -224,16 +295,38 @@ func (s *DocumentStream) parseLazyDoc(
 			return s.stopLazyDoc(startAbs, endAbs, err)
 		}
 	}
-	if s.lazy.CheckUTF8 && !sjutf8.Valid(raw) {
-		return s.stopLazyDoc(startAbs, endAbs, staticError(sjerr.CodeUTF8))
-	}
 	b := s.padded[startAbs : endAbs+sj.Padding]
 	idx := s.lazy.Paired[int(d.EntryStart):int(d.EntryEnd)]
 	md := min(s.parser.MaxNestingDepth(), int(depthMask))
 	s.doc.it.resetView(b, n, idx, d.StartRel, uint32(md))
+	if s.lazy.CheckUTF8 && !sjutf8.Valid(raw) {
+		// C++ still hands the document out; its accessors report the error.
+		s.doc.it.err = sjerr.CodeUTF8
+		s.doc.it.errOff = -1
+	}
 	setDocumentRoot(&s.doc.doc, &s.doc.it)
+	if s.doc.it.streamRootUnclosed() {
+		s.deferredErr = errAt(sjerr.CodeIncompleteArrayOrObject, int64(s.doc.it.n))
+	}
 	s.metadata.SetLazyPart(startAbs, endAbs, false)
 	return &s.doc.doc, nil
+}
+
+// streamRootUnclosed reports whether a stream document ends inside its root
+// container. Stream documents skip the padded root guards, so the bracket
+// walk is the only completeness check.
+func (it *iterator) streamRootUnclosed() bool {
+	if it.idxLen == 0 || it.allowIncomplete {
+		return false
+	}
+	switch it.byteAt(0) {
+	case '[', '{':
+		if c := it.byteAt(it.idxLen - 1); c == ']' || c == '}' {
+			return false
+		}
+		return it.arrayUnclosed(0)
+	}
+	return false
 }
 
 func (s *DocumentStream) stopLazyDoc(start, end int, err error) (*Document, error) {
@@ -374,61 +467,45 @@ func (p *Parser) iterateManyPadded(
 			lazy:      streampkg.NewLazy(padded[:len(b)], format),
 			lazyMode:  true,
 		}
-		stream.doc.doc.v = Value{it: &stream.doc.it, start: 0}
+		stream.doc.doc.v = Value{it: &stream.doc.it, start: 0, depth: 1}
 		return stream
 	}
 	if sh == nil {
 		sh = &streampkg.Shared{}
 	}
-	var parts streampkg.Parts
-	indexed := false
-	if format == WhitespaceDelimited || format > NewlineDelimited {
+	if streampkg.IndexedFastPath(format, batchSize, len(b)) {
 		paired, ranges := sh.Paired, sh.Ranges
-		var ok bool
-		parts, paired, ranges, ok = streampkg.SplitIndexedContainerStreamForParser(
-			b,
-			paired,
-			p.streamStarts,
-			ranges,
-			sh.Documents,
-		)
-		if ok {
-			sh.Paired, sh.Ranges = paired, ranges
-			sh.Documents = parts.Documents
-			indexed = true
-		} else {
-			clear(sh.Documents[:cap(sh.Documents)])
-			sh.Documents = sh.Documents[:0]
-			documents, starts := streampkg.SplitWhitespaceDocumentsInto(
-				b, sh.Documents, p.streamStarts, true,
-			)
-			documents, starts, truncated, indexes := streampkg.TruncateWhitespaceTail(
-				b,
-				documents,
-				starts,
-				p.streamIndexes,
-			)
-			sh.Documents = documents
-			sh.Paired, sh.Ranges = paired, ranges
-			parts = streampkg.Parts{
-				Documents:      documents,
-				Starts:         starts,
-				TruncatedBytes: truncated,
-				Indexes:        indexes,
+		if parts, paired, ranges, ok := streampkg.SplitIndexedContainerStreamForParser(
+			b, paired, p.streamStarts, ranges, sh.Documents,
+		); ok {
+			sh.Paired, sh.Ranges, sh.Documents = paired, ranges, parts.Documents
+			p.streamStarts = parts.Starts
+			stream := &DocumentStream{
+				parser:    p,
+				parts:     parts.Documents,
+				sources:   parts.Sources,
+				metadata:  streampkg.NewMetadata(b, format),
+				batchSize: batchSize,
+				utf8Valid: sjutf8.Valid(b),
+				shared:    sh,
+				input:     b,
+				padded:    padded,
 			}
+			return stream
 		}
-	} else {
-		input, _ := removeUTF8BOM(b, len(b))
-		parts = streampkg.Parts{Documents: streampkg.SplitStreamInto(input, format, sh.Documents)}
-		sh.Documents = parts.Documents
 	}
+	parts := streampkg.SplitBatchesInto(
+		b, format, batchSize, sh.Documents, sh.Sources, p.streamStarts, p.streamIndexes,
+	)
+	sh.Documents = parts.Documents
+	sh.Sources = parts.Sources
+	sh.Paired, sh.Ranges = sh.Paired[:0], sh.Ranges[:0]
+	p.streamStarts = parts.Starts
 	if parts.Indexes != nil {
 		p.streamIndexes = parts.Indexes
 	}
-	p.streamStarts = parts.Starts
-	utf8Valid := true
-	if indexed {
-		utf8Valid = sjutf8.Valid(b)
+	if parts.FramingFailed {
+		parts.Err = staticError(sjerr.CodeTape)
 	}
 	stream := &DocumentStream{
 		parser:         p,
@@ -438,12 +515,10 @@ func (p *Parser) iterateManyPadded(
 		batchSize:      batchSize,
 		input:          b,
 		padded:         padded,
-		utf8Valid:      utf8Valid,
+		utf8Valid:      true,
+		streamErr:      parts.Err,
+		errOffset:      parts.ErrOffset,
 	}
-	if indexed {
-		stream.shared = sh
-	} else {
-		stream.scratch = sh
-	}
+	stream.scratch = sh
 	return stream
 }

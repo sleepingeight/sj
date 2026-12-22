@@ -8,8 +8,5 @@ import sjstrings "github.com/sleepingeight/sj/internal/strings"
 // kernel writes the unescaped array in one pass; escapes fall back to the
 // portable writer.
 func tryPlainLongArray(dst []byte, values []string, p int) ([]byte, bool) {
-	if out, ok := sjstrings.TryPlainLongArray(dst, values, p); ok {
-		return out, true
-	}
-	return appendPlainLongArray(dst, values, p)
+	return sjstrings.TryPlainLongArray(dst, values, p)
 }

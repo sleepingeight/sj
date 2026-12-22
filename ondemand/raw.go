@@ -47,6 +47,59 @@ func (v Value) tokenEndByte(pos int) (int, error) {
 	}
 }
 
+// checkRawContainer ports the start validation C++ raw_json performs by
+// converting a container to an array or object and then skipping the child.
+// The cursor is restored so the raw span stays non-consuming.
+func (v Value) checkRawContainer() error {
+	it := v.it
+	switch it.byteAt(v.start) {
+	case '{':
+		if v.start == 0 {
+			if err := it.checkRootObject(); err != nil {
+				return err
+			}
+		}
+		p := v.start + 1
+		if p >= it.idxLen {
+			return errAt(sjerr.CodeIncompleteArrayOrObject, int64(it.n))
+		}
+		switch it.byteAt(p) {
+		case '}':
+			return nil
+		case '"':
+		default:
+			it.abandon()
+			return it.setError(sjerr.CodeTape, int64(it.at(p)))
+		}
+		d := v.valueDepth()
+		savedPos, savedDepth := it.pos, it.depth
+		it.pos, it.depth = p, d
+		err := it.skipChildAt(d - 1)
+		it.pos, it.depth = savedPos, savedDepth
+		return err
+	case '[':
+		if v.start == 0 {
+			if err := it.checkRootArray(); err != nil {
+				return err
+			}
+		}
+		p := v.start + 1
+		if p >= it.idxLen {
+			return errAt(sjerr.CodeIncompleteArrayOrObject, int64(it.n))
+		}
+		if it.byteAt(p) == ']' {
+			return nil
+		}
+		d := v.valueDepth()
+		savedPos, savedDepth := it.pos, it.depth
+		it.pos, it.depth = p, d+1
+		err := it.skipChildAt(d - 1)
+		it.pos, it.depth = savedPos, savedDepth
+		return err
+	}
+	return nil
+}
+
 func (v Value) checkRawAtomAt(pos int, literal string) error {
 	it := v.it
 	start := it.at(pos)
@@ -95,23 +148,29 @@ func (v Value) RawJSON() ([]byte, error) {
 		}
 		return nil, errAt(sjerr.CodeIncompleteArrayOrObject, int64(n))
 	}
+	if err := v.checkRawContainer(); err != nil {
+		return nil, err
+	}
 	end, err := v.tokenEndByte(v.start)
 	if err != nil {
 		return nil, err
 	}
 	start := it.at(v.start)
-	if start < 0 || start > end || end > it.n {
+	if start < 0 || start > end || end > len(it.b) {
 		return nil, errAt(sjerr.CodeTape, int64(start))
 	}
 	return it.b[start:end], nil
 }
 
-// Raw returns RawJSON as a RawString. For strings the result includes the
-// surrounding quotes; the bytes borrow the document input.
+// Raw returns RawJSON as a RawString. It accepts only string values and
+// includes the surrounding quotes; the bytes borrow the document input.
 func (v Value) Raw() (RawString, error) {
 	raw, err := v.RawJSON()
 	if err != nil {
 		return nil, err
+	}
+	if v.it.byteAt(v.start) != '"' {
+		return nil, staticError(sjerr.CodeIncorrectType)
 	}
 	return RawString(raw), nil
 }
@@ -129,25 +188,20 @@ func (v Value) RawJSONToken() ([]byte, error) {
 		return nil, errAt(sjerr.CodeIncompleteArrayOrObject, int64(n))
 	}
 	start := it.at(v.start)
-	c := it.byteAt(v.start)
-	if c == '{' || c == '[' {
-		end := it.n
-		if v.start+1 < it.idxLen {
-			end = it.at(v.start + 1)
+	if it.byteAt(v.start) == '"' && v.start+1 >= it.idxLen {
+		return nil, errAt(sjerr.CodeUnclosedString, int64(it.n))
+	}
+	// C++ raw_json_token is peek_start() up to the next structural token.
+	end := it.n
+	if next := it.step(v.start); next < it.idxLen {
+		end = it.at(next)
+	} else if it.streaming {
+		// A stream document is trimmed: the next token may sit past its end.
+		for end < len(it.b) && isJSONWhitespace(it.b[end]) {
+			end++
 		}
-		if start < 0 || start > end || end > it.n {
-			return nil, errAt(sjerr.CodeTape, int64(start))
-		}
-		return it.b[start:end], nil
 	}
-	end, err := v.tokenEndByte(v.start)
-	if err != nil {
-		return nil, err
-	}
-	for end < it.n && isJSONWhitespace(it.b[end]) {
-		end++
-	}
-	if start < 0 || start > end || end > it.n {
+	if start < 0 || start > end || end > len(it.b) {
 		return nil, errAt(sjerr.CodeTape, int64(start))
 	}
 	return it.b[start:end], nil

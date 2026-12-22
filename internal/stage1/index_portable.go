@@ -49,21 +49,18 @@ func scanIndexesWithBackslashPortable(b []byte, n int, indexes []uint32) ([]uint
 				prevScalar = false
 				continue
 			}
-			switch {
-			case c == '"':
+			switch c {
+			case '"':
 				local[m] = uint32(off)
 				m++
 				inString = true
 				prevScalar = false
-			case c == ' ' || c == '\t' || c == '\n' || c == '\r':
+			case ' ', '\t', '\n', '\r':
 				prevScalar = false
-			case c == '[' || c == ']' || c == '{' || c == '}' || c == ',' || c == ':':
+			case '[', ']', '{', '}', ',', ':':
 				local[m] = uint32(off)
 				m++
 				prevScalar = false
-			case c < 0x20:
-				idx = append(idx, local[:m]...)
-				return idx, sawBackslash, sjerr.At(sjerr.CodeTape, int64(off))
 			default:
 				if !prevScalar {
 					local[m] = uint32(off)
@@ -139,7 +136,7 @@ func scanIndexesWithBackslashPortable(b []byte, n int, indexes []uint32) ([]uint
 			}
 			toEmit := unescapedQuotes | (operators & outside) | starts
 
-			badControls := controls & (insideBefore | ^whitespace)
+			badControls := controls & insideBefore
 			if badControls != 0 {
 				bad := bits.TrailingZeros64(badControls)
 				if backslashes&((uint64(1)<<uint(bad))-1) != 0 {
@@ -155,11 +152,7 @@ func scanIndexesWithBackslashPortable(b []byte, n int, indexes []uint32) ([]uint
 					idx = append(idx, uint32(base+i))
 					toEmit &= toEmit - 1
 				}
-				code := sjerr.CodeTape
-				if insideBefore&(uint64(1)<<uint(bad)) != 0 {
-					code = sjerr.CodeUnescapedChars
-				}
-				return idx, sawBackslash, sjerr.At(code, int64(base+bad))
+				return idx, sawBackslash, sjerr.At(sjerr.CodeUnescapedChars, int64(base+bad))
 			}
 			if backslashes != 0 {
 				sawBackslash = true
@@ -259,18 +252,16 @@ func scanIndexesWithBackslashPortable(b []byte, n int, indexes []uint32) ([]uint
 					prevScalar = false
 					continue
 				}
-				switch {
-				case c == '"':
+				switch c {
+				case '"':
 					idx = append(idx, uint32(off))
 					inString = true
 					prevScalar = false
-				case c == ' ' || c == '\t' || c == '\n' || c == '\r':
+				case ' ', '\t', '\n', '\r':
 					prevScalar = false
-				case c == '[' || c == ']' || c == '{' || c == '}' || c == ',' || c == ':':
+				case '[', ']', '{', '}', ',', ':':
 					idx = append(idx, uint32(off))
 					prevScalar = false
-				case c < 0x20:
-					return idx, sawBackslash, sjerr.At(sjerr.CodeTape, int64(off))
 				default:
 					if !prevScalar {
 						idx = append(idx, uint32(off))
@@ -286,4 +277,31 @@ func scanIndexesWithBackslashPortable(b []byte, n int, indexes []uint32) ([]uint
 	}
 	idx = append(idx, uint32(n), uint32(n))
 	return idx, sawBackslash, nil
+}
+
+// scanIndexesWithBackslashPortableState is the portable entry with the
+// optional stage-1 work used by the fallback seam.
+func scanIndexesWithBackslashPortableState(
+	b []byte,
+	n int,
+	indexes []uint32,
+	st *scanState,
+) ([]uint32, error) {
+	idx, saw, err := scanIndexesWithBackslashPortable(b, n, indexes)
+	if st == nil {
+		return idx, err
+	}
+	st.sawBackslash = saw
+	if st.braces != nil {
+		st.braceOK = false
+	}
+	if st.validate && n >= 0 && n <= len(b) {
+		st.utf8Err = !validPrefixAllowIncomplete(b, n)
+		if st.utf8Err {
+			if err == nil || sjerr.CodeOf(err) == sjerr.CodeUnclosedString {
+				return idx, sjerr.Static(sjerr.CodeUTF8)
+			}
+		}
+	}
+	return idx, err
 }

@@ -8,7 +8,6 @@ import (
 	"github.com/sleepingeight/sj"
 	"github.com/sleepingeight/sj/internal/sjerr"
 	"github.com/sleepingeight/sj/internal/stage1"
-	sjutf8 "github.com/sleepingeight/sj/internal/utf8"
 )
 
 const maxParserCapacity = int(min(uint64(1<<32-1), uint64(int(^uint(0)>>1)-sj.Padding)))
@@ -264,7 +263,13 @@ func (p *Parser) parseInput(padded []byte, n int) (Element, error) {
 	}
 
 	p.invalidateDoc()
-	idx, err := stage1.ScanIndexes(padded[:n], n, p.indexes[:0])
+	p.indexes = stage1.SeedIndexScratch(p.indexes[:0], n)
+	idx, res, err := stage1.ScanIndexesWithOptions(
+		padded[:n],
+		n,
+		p.indexes,
+		stage1.ScanOptions{ValidateUTF8: true, PadScratch: &p.padScratch},
+	)
 	p.indexes = idx
 	if err != nil {
 		return Element{}, publicError(err)
@@ -272,7 +277,7 @@ func (p *Parser) parseInput(padded []byte, n int) (Element, error) {
 	if len(idx) <= 2 {
 		return Element{}, errAt(sjerr.CodeEmpty, int64(n))
 	}
-	if !sjutf8.Valid(padded[:n]) {
+	if !res.UTF8OK {
 		return Element{}, staticError(sjerr.CodeUTF8)
 	}
 	if el, ok, err := p.tryArchTape(padded, n, idx); ok {
@@ -297,7 +302,7 @@ func (p *Parser) parseInput(padded []byte, n int) (Element, error) {
 		return Element{}, err
 	}
 	if bd.pos < len(idx)-2 {
-		return Element{}, errAt(sjerr.CodeTrailingContent, int64(idx[bd.pos]))
+		return Element{}, errAt(sjerr.CodeTape, int64(idx[bd.pos]))
 	}
 	p.doc.setStorage(bd.tape, bd.nums, bd.strs)
 	return Element{doc: &p.doc, pos: 0}, nil

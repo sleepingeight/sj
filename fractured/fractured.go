@@ -4,6 +4,7 @@ package fractured
 
 import (
 	"strings"
+	"unsafe"
 
 	"github.com/sleepingeight/sj/builder"
 	"github.com/sleepingeight/sj/dom"
@@ -165,15 +166,13 @@ func ToFracturedJSONStringWithOptions(
 
 // FormatDOMElement returns a parsed DOM element formatted with opts.
 func FormatDOMElement(el dom.Element, opts Options) string {
-	tree := newDOMTree(el)
-	return base.Format(tree.value(0), opts)
+	return base.Format(&domValue{el: el}, opts)
 }
 
 // AppendFormatDOMElement appends a parsed DOM element formatted with opts to
 // dst and returns the extended slice.
 func AppendFormatDOMElement(dst []byte, el dom.Element, opts Options) []byte {
-	tree := newDOMTree(el)
-	return base.AppendFormat(dst, tree.value(0), opts)
+	return base.AppendFormat(dst, &domValue{el: el}, opts)
 }
 
 // DOMValue returns a Value view of a parsed DOM element for Format and
@@ -184,6 +183,136 @@ func DOMValue(el dom.Element) Value {
 
 func newDOMTree(el dom.Element) domTree {
 	return domTree{nodes: appendDOMNode(nil, el)}
+}
+
+// domValue adapts a live DOM element to Value for formatting. It reads the
+// DOM directly and caches container children on first use. String values
+// borrow the parser arena, which outlives formatting; only DOMValue
+// materializes an owned snapshot. The handle stays small so child slices are
+// cheap.
+type domValue struct {
+	el dom.Element
+	c  *domChildren
+}
+
+// domChildren caches one container's direct children and object keys.
+type domChildren struct {
+	kids []domValue
+	keys []string
+}
+
+// emptyDomValue backs out-of-range At and Key results.
+var emptyDomValue domValue
+
+func (d *domValue) Kind() Kind {
+	switch d.el.Type() {
+	case dom.TypeBool:
+		return KindBool
+	case dom.TypeNumber:
+		return KindNumber
+	case dom.TypeString:
+		return KindString
+	case dom.TypeBigInt:
+		return KindBigInt
+	case dom.TypeArray:
+		return KindArray
+	case dom.TypeObject:
+		return KindObject
+	}
+	return KindNull
+}
+
+func (d *domValue) Bool() bool {
+	b, err := d.el.Bool()
+	return err == nil && b
+}
+
+func (d *domValue) Number() Number {
+	n, err := d.el.Number()
+	if err != nil {
+		return Number{}
+	}
+	switch n.Kind {
+	case dom.NumInt64:
+		return Number{Kind: number.NumInt64, I64: n.I64}
+	case dom.NumUint64:
+		return Number{Kind: number.NumUint64, U64: n.U64}
+	default:
+		return Number{Kind: number.NumFloat64, F64: n.F64}
+	}
+}
+
+func (d *domValue) String() string {
+	b, err := d.el.StringBytes()
+	if err != nil || len(b) == 0 {
+		return ""
+	}
+	return unsafe.String(unsafe.SliceData(b), len(b))
+}
+
+func (d *domValue) BigInt() string {
+	s, err := d.el.BigInt()
+	if err != nil {
+		return ""
+	}
+	return s
+}
+
+func (d *domValue) Len() int {
+	return d.el.Len()
+}
+
+func (d *domValue) At(index int) Value {
+	c := d.load()
+	if c == nil || uint(index) >= uint(len(c.kids)) {
+		return &emptyDomValue
+	}
+	return &c.kids[index]
+}
+
+func (d *domValue) Key(index int) string {
+	c := d.load()
+	if c == nil || uint(index) >= uint(len(c.keys)) {
+		return ""
+	}
+	return c.keys[index]
+}
+
+// load walks the DOM container once and caches its direct children. Keys and
+// strings borrow the parser arena.
+func (d *domValue) load() *domChildren {
+	if d.c != nil {
+		return d.c
+	}
+	switch d.el.Type() {
+	case dom.TypeArray:
+		arr, err := d.el.Array()
+		if err != nil {
+			return nil
+		}
+		c := &domChildren{kids: make([]domValue, 0, arr.Len())}
+		arr.Range(func(_ int, v dom.Element) bool {
+			c.kids = append(c.kids, domValue{el: v})
+			return true
+		})
+		d.c = c
+	case dom.TypeObject:
+		obj, err := d.el.Object()
+		if err != nil {
+			return nil
+		}
+		c := &domChildren{
+			kids: make([]domValue, 0, obj.Len()),
+			keys: make([]string, 0, obj.Len()),
+		}
+		obj.Range(func(k string, v dom.Element) bool {
+			c.keys = append(c.keys, k)
+			c.kids = append(c.kids, domValue{el: v})
+			return true
+		})
+		d.c = c
+	}
+	return d.c
 }
 
 type domNode struct {

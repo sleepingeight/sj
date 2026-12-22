@@ -126,7 +126,7 @@ func scanStreamChunkPortable(b []byte, indexes []uint32, braces []uint64, out *S
 		var structuralMask, braceMask uint64
 
 		if m.Backslashes&outside == 0 {
-			badControls := m.Controls & (insideBefore | ^m.Whitespace)
+			badControls := m.Controls & insideBefore
 			if badControls != 0 {
 				out.Indexes = idx
 				out.Blocks = bi
@@ -179,16 +179,16 @@ func scanStreamChunkPortable(b []byte, indexes []uint32, braces []uint64, out *S
 					prevScalar = false
 					continue
 				}
-				switch {
-				case c == '"':
+				switch c {
+				case '"':
 					blockOut[written] = uint32(base + i)
 					written++
 					structuralMask |= uint64(1) << uint(i)
 					inString = true
 					prevScalar = false
-				case c == ' ' || c == '\t' || c == '\n' || c == '\r':
+				case ' ', '\t', '\n', '\r':
 					prevScalar = false
-				case c == '[' || c == ']' || c == '{' || c == '}' || c == ',' || c == ':':
+				case '[', ']', '{', '}', ',', ':':
 					blockOut[written] = uint32(base + i)
 					written++
 					structuralMask |= uint64(1) << uint(i)
@@ -196,8 +196,6 @@ func scanStreamChunkPortable(b []byte, indexes []uint32, braces []uint64, out *S
 						braceMask |= uint64(1) << uint(i)
 					}
 					prevScalar = false
-				case c < 0x20:
-					failed = true
 				default:
 					if !prevScalar {
 						blockOut[written] = uint32(base + i)

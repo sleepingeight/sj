@@ -55,6 +55,20 @@ func ValidWithIncompleteTail(b []byte, n, stringStart int) bool {
 	return false
 }
 
-func validUTF8Portable(b []byte, n int) bool {
-	return stdutf8.Valid(b[:n])
+// ValidPrefixWithIncompleteTail reports whether b[:n] is valid UTF-8, or valid
+// except for one truncated multi-byte sequence at the end. It mirrors the C++
+// trim_partial_utf8 behavior used before validating an unclosed string.
+func ValidPrefixWithIncompleteTail(b []byte, n int) bool {
+	if n < 0 || n > len(b) {
+		return false
+	}
+	if ValidPrefix(b, n) {
+		return true
+	}
+	for cut := 1; cut <= 3 && cut <= n; cut++ {
+		if ValidPrefix(b, n-cut) && !stdutf8.FullRune(b[n-cut:n]) {
+			return true
+		}
+	}
+	return false
 }

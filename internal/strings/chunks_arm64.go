@@ -29,3 +29,26 @@ func copyAndFind32ARM(src *byte, dst *byte, out *stringChunkMasks)
 
 //go:noescape
 func copyAndFind64ARM(src *byte, dst *byte, out *stringChunkMasks) int
+
+const haveUnicodeRunASM = true
+
+//go:noescape
+func decodeUnicodeRun(
+	b *byte, i int, last int, dst *byte, n int, cap int, tab *uint32,
+) (int, int, int)
+
+//go:noescape
+func decodeBodyInPlaceARM(src *byte, rawLen int) (int, int)
+
+// decodeBodyInPlace decodes simple escapes and three-byte BMP \u escapes in
+// place. ok=false means the caller must use the general unescaper.
+func decodeBodyInPlace(raw []byte) (int, bool) {
+	if len(raw) == 0 {
+		return 0, true
+	}
+	n, st := decodeBodyInPlaceARM(&raw[0], len(raw))
+	if st != 0 {
+		return 0, false
+	}
+	return n, true
+}

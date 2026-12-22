@@ -73,8 +73,7 @@ func (it *iterator) countArrayAt(pos int) (int, error) {
 		p++
 		for uint(p) < uint(total) {
 			if depth > maxDepth {
-				it.markDead()
-				return 0, errAt(sjerr.CodeDepth, int64(it.at(p)))
+				return 0, it.dead(sjerr.CodeDepth, int64(it.at(p)))
 			}
 			switch it.byteAt(p) {
 			case '"':
@@ -92,8 +91,7 @@ func (it *iterator) countArrayAt(pos int) (int, error) {
 				p++
 			}
 		}
-		it.markDead()
-		return 0, errAt(sjerr.CodeIncompleteArrayOrObject, int64(it.n))
+		return 0, it.dead(sjerr.CodeIncompleteArrayOrObject, int64(it.n))
 	containerDone:
 		n++
 	}
@@ -234,19 +232,19 @@ func (it *iterator) boolAt(pos int) (bool, int, error) {
 	switch it.byteAt(pos) {
 	case 't':
 		if start+4 > it.n || binary.LittleEndian.Uint32(it.b[start:]) != 0x65757274 {
-			return false, 0, errAt(sjerr.CodeTAtom, int64(start))
+			return false, 0, staticError(sjerr.CodeIncorrectType)
 		}
 		if end := start + 4; end < it.n && !isStructuralOrWhitespace(it.b[end]) {
-			return false, 0, errAt(sjerr.CodeTAtom, int64(start))
+			return false, 0, staticError(sjerr.CodeIncorrectType)
 		}
 		return true, pos + 1, nil
 	case 'f':
 		if start+5 > it.n || binary.LittleEndian.Uint32(it.b[start:]) != 0x736c6166 ||
 			it.b[start+4] != 'e' {
-			return false, 0, errAt(sjerr.CodeFAtom, int64(start))
+			return false, 0, staticError(sjerr.CodeIncorrectType)
 		}
 		if end := start + 5; end < it.n && !isStructuralOrWhitespace(it.b[end]) {
-			return false, 0, errAt(sjerr.CodeFAtom, int64(start))
+			return false, 0, staticError(sjerr.CodeIncorrectType)
 		}
 		return false, pos + 1, nil
 	}
@@ -274,7 +272,7 @@ func (it *iterator) int64At(pos int) (int64, int, error) {
 		}
 		// Keep exact error precedence for malformed or out-of-range float
 		// tokens through the accessor path.
-		n, ferr := (Value{it: it, start: pos}).Int64()
+		n, ferr := (Value{it: it, start: pos, depth: it.depth}).Int64()
 		return n, 0, ferr
 	}
 	switch num.Kind {
@@ -296,7 +294,7 @@ func (it *iterator) uint64At(pos int) (uint64, int, error) {
 		return 0, 0, errAt(sjerr.CodeIncompleteArrayOrObject, int64(it.n))
 	}
 	c := it.byteAt(pos)
-	if c != '-' && (c < '0' || c > '9') {
+	if c == '-' || c < '0' || c > '9' {
 		return 0, 0, staticError(sjerr.CodeIncorrectType)
 	}
 	start := it.at(pos)
@@ -308,7 +306,7 @@ func (it *iterator) uint64At(pos int) (uint64, int, error) {
 		if publicCode(err) == sjerr.CodeBigint {
 			return 0, 0, errAt(sjerr.CodeNumberOutOfRange, int64(start))
 		}
-		n, ferr := (Value{it: it, start: pos}).Uint64()
+		n, ferr := (Value{it: it, start: pos, depth: it.depth}).Uint64()
 		return n, 0, ferr
 	}
 	switch num.Kind {
@@ -342,7 +340,7 @@ func (it *iterator) float64At(pos int) (float64, int, error) {
 		if publicCode(err) == sjerr.CodeBigint {
 			return 0, 0, errAt(sjerr.CodeNumberOutOfRange, int64(start))
 		}
-		f, ferr := (Value{it: it, start: pos}).Float64()
+		f, ferr := (Value{it: it, start: pos, depth: it.depth}).Float64()
 		return f, 0, ferr
 	}
 	return num.Float64(), pos + 1, nil
@@ -911,17 +909,18 @@ func overflowUintBits(n uint64, bits int) bool {
 // position just past the value. The traversal visits each structural index
 // once, avoiding a separate skip pass for container elements.
 func decodeValueAt(it *iterator, pos int, rv reflect.Value, ctx *decodeContext) (int, error) {
+	it.pos = pos
 	plan := ctx.planAt(ctx.planFor(rv.Type()))
 	if plan.custom && rv.CanAddr() {
 		if u, ok := reflect.TypeAssert[JSONValueUnmarshaler](rv.Addr()); ok {
-			if err := u.UnmarshalJSONValue(Value{it: it, start: pos}); err != nil {
+			if err := u.UnmarshalJSONValue(Value{it: it, start: pos, depth: it.depth}); err != nil {
 				return 0, err
 			}
 			return skipIndexAt(it, pos)
 		}
 	}
 	if plan.isRawString {
-		raw, err := (Value{it: it, start: pos}).Raw()
+		raw, err := (Value{it: it, start: pos, depth: it.depth}).Raw()
 		if err != nil {
 			return 0, err
 		}
@@ -929,7 +928,7 @@ func decodeValueAt(it *iterator, pos int, rv reflect.Value, ctx *decodeContext) 
 		return skipIndexAt(it, pos)
 	}
 	if plan.isRawMessage {
-		raw, err := (Value{it: it, start: pos}).RawJSON()
+		raw, err := (Value{it: it, start: pos, depth: it.depth}).RawJSON()
 		if err != nil {
 			return 0, err
 		}
@@ -954,7 +953,7 @@ func decodeValueAt(it *iterator, pos int, rv reflect.Value, ctx *decodeContext) 
 		*(*unsafe.Pointer)(rv.Addr().UnsafePointer()) = pv.UnsafePointer()
 		return next, nil
 	case reflect.Interface:
-		g, err := decodeGeneric(Value{it: it, start: pos})
+		g, err := decodeGeneric(Value{it: it, start: pos, depth: it.depth})
 		if err != nil {
 			return 0, err
 		}
@@ -1121,6 +1120,7 @@ func decodeSliceAt(it *iterator, pos int, rv reflect.Value, ctx *decodeContext) 
 			elemBase := unsafe.Add(sliceBase, uintptr(i)*totalSize)
 			next, err := decodeStructPtrAt(it, p, elemBase, elemPlan, ctx)
 			if err != nil {
+				setDecodeSliceHeader(rv, sliceBase, i, i)
 				return 0, err
 			}
 			p = next
@@ -1132,31 +1132,48 @@ func decodeSliceAt(it *iterator, pos int, rv reflect.Value, ctx *decodeContext) 
 		setDecodeSliceHeader(rv, sliceBase, count, count)
 		return p + 1, nil
 	}
-	out := reflect.MakeSlice(rv.Type(), count, count)
+	// C++ deserializes into the existing container: elements append to a
+	// non-empty slice, and elements decoded before an error stay there.
+	oldLen := rv.Len()
+	out := rv
+	need := oldLen + count
+	switch {
+	case need == 0:
+		out = reflect.MakeSlice(rv.Type(), 0, 0)
+	case need <= rv.Cap():
+		out = rv.Slice(0, need)
+	default:
+		out = reflect.MakeSlice(rv.Type(), need, max(need, 2*rv.Cap()))
+		reflect.Copy(out, rv)
+	}
 	p := pos + 1
 	i := 0
 	for {
 		ok, err := arrayNextValuePos(it, &p)
 		if err != nil {
+			rv.Set(out.Slice(0, oldLen+i))
 			return 0, err
 		}
 		if !ok {
 			break
 		}
 		if i >= count {
+			rv.Set(out.Slice(0, oldLen+i))
 			return 0, errAt(sjerr.CodeTape, int64(it.at(p)))
 		}
-		next, err := decodeValueAt(it, p, out.Index(i), ctx)
+		next, err := decodeValueAt(it, p, out.Index(oldLen+i), ctx)
 		if err != nil {
+			rv.Set(out.Slice(0, oldLen+i))
 			return 0, err
 		}
 		p = next
 		i++
 	}
 	if i != count {
+		rv.Set(out.Slice(0, oldLen+i))
 		return 0, errAt(sjerr.CodeTape, int64(it.at(p)))
 	}
-	setDecodeSliceHeader(rv, out.UnsafePointer(), count, count)
+	rv.Set(out)
 	return p + 1, nil
 }
 
@@ -1175,20 +1192,23 @@ func decodeMapAt(it *iterator, pos int, rv reflect.Value, ctx *decodeContext) (i
 	for {
 		keyStart, valPos, more, err := objectNextFieldPos(it, &p)
 		if err != nil {
+			rv.Set(out)
 			return 0, err
 		}
 		if !more {
-			*(*unsafe.Pointer)(rv.Addr().UnsafePointer()) = out.UnsafePointer()
+			rv.Set(out)
 			return p + 1, nil
 		}
 		keyBytes, err := it.decodeStringBytesAt(keyStart)
 		if err != nil {
+			rv.Set(out)
 			return 0, err
 		}
 		key := string(keyBytes)
 		elem.SetZero()
 		next, err := decodeValueAt(it, valPos, elem, ctx)
 		if err != nil {
+			rv.Set(out)
 			return 0, err
 		}
 		kv := reflect.ValueOf(key)
@@ -2083,6 +2103,7 @@ func decodeStringArrayAt(it *iterator, pos int) ([]string, int, error) {
 	total := it.count()
 	n := it.n
 	p := pos + 1
+	partial := func(i int) []string { return out[:i] }
 	first := true
 	arenaHint := count * 8
 	if arenaHint <= 0 {
@@ -2094,7 +2115,7 @@ func decodeStringArrayAt(it *iterator, pos int) ([]string, int, error) {
 	for i := range count {
 		if !first {
 			if p >= total {
-				return nil, 0, errAt(sjerr.CodeIncompleteArrayOrObject, int64(n))
+				return partial(i), 0, errAt(sjerr.CodeIncompleteArrayOrObject, int64(n))
 			}
 			if it.byteAt(p) == ',' {
 				p++
@@ -2102,10 +2123,10 @@ func decodeStringArrayAt(it *iterator, pos int) ([]string, int, error) {
 		}
 		first = false
 		if p >= total {
-			return nil, 0, errAt(sjerr.CodeIncompleteArrayOrObject, int64(n))
+			return partial(i), 0, errAt(sjerr.CodeIncompleteArrayOrObject, int64(n))
 		}
 		if it.byteAt(p) == ']' {
-			return nil, 0, errAt(sjerr.CodeTape, int64(it.at(p)))
+			return partial(i), 0, errAt(sjerr.CodeTape, int64(it.at(p)))
 		}
 		bytePos := it.at(p)
 		c := b[bytePos]
@@ -2119,7 +2140,7 @@ func decodeStringArrayAt(it *iterator, pos int) ([]string, int, error) {
 			var err error
 			arena, s, err = it.decodeStringAppendAt(p, arena)
 			if err != nil {
-				return nil, 0, err
+				return partial(i), 0, err
 			}
 			out[i] = s
 			p += 2
@@ -2127,17 +2148,17 @@ func decodeStringArrayAt(it *iterator, pos int) ([]string, int, error) {
 		}
 		s, next, err := stringElemAt(it, p)
 		if err != nil {
-			return nil, 0, err
+			return partial(i), 0, err
 		}
 		out[i] = s
 		p = next
 	}
 	ok, err := arrayNextValuePos(it, &p)
 	if err != nil {
-		return nil, 0, err
+		return partial(count), 0, err
 	}
 	if ok {
-		return nil, 0, errAt(sjerr.CodeTape, int64(it.at(p)))
+		return partial(count), 0, errAt(sjerr.CodeTape, int64(it.at(p)))
 	}
 	return out, p + 1, nil
 }
@@ -2159,11 +2180,8 @@ func decodeStringSliceInto(v Value, dst *[]string) error {
 		return nil
 	}
 	out, _, err := decodeStringArrayAt(v.it, v.start)
-	if err != nil {
-		return err
-	}
 	*dst = out
-	return nil
+	return err
 }
 
 func decodeInt64MatrixArrayAt(it *iterator, pos int) ([][]int64, int, error) {

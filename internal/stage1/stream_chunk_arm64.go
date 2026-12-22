@@ -3,6 +3,8 @@
 package stage1
 
 import (
+	"encoding/binary"
+	"unicode/utf8"
 	"unsafe"
 
 	sjutf8 "github.com/sleepingeight/sj/internal/utf8"
@@ -12,11 +14,16 @@ func scanCleanBlocksBracesARM(
 	b []byte,
 	dst []uint32,
 	blocks, state, base int,
+	vstate *[6]uint64,
 	braces []uint64,
 ) (int, int, int) {
 	if blocks <= 0 || len(dst) < blocks*64 || len(b) < base+blocks*64 ||
 		len(braces) < 2*blocks {
 		return 0, 0, state
+	}
+	var vs *uint64
+	if vstate != nil {
+		vs = &vstate[0]
 	}
 	consumed, written, nextState := scanCleanBlocks64ARM(
 		&b[base],
@@ -24,7 +31,7 @@ func scanCleanBlocksBracesARM(
 		uintptr(blocks),
 		uintptr(state),
 		uintptr(base),
-		nil,
+		vs,
 		&braces[0],
 	)
 	return int(consumed), int(written), int(nextState)
@@ -35,6 +42,31 @@ func growStreamIndexes(idx []uint32, written int) []uint32 {
 	next := make([]uint32, written, newCap)
 	copy(next, idx[:written])
 	return next
+}
+
+// seedStreamPrefixUTF8 validates the bytes scanned outside the aligned blocks
+// and initializes the lookup4 state for the first block. A truncated rune at
+// the end is allowed because the first block continues it.
+func seedStreamPrefixUTF8(prefix []byte, vstate *[6]uint64) bool {
+	if len(prefix) == 0 {
+		return true
+	}
+	var prev [16]byte
+	keep := min(len(prefix), len(prev))
+	copy(prev[len(prev)-keep:], prefix[len(prefix)-keep:])
+	vstate[0] = binary.LittleEndian.Uint64(prev[:8])
+	vstate[1] = binary.LittleEndian.Uint64(prev[8:])
+	if utf8.Valid(prefix) {
+		return true
+	}
+	for cut := 1; cut <= 3 && cut <= len(prefix); cut++ {
+		tail := prefix[len(prefix)-cut:]
+		if utf8.Valid(prefix[:len(prefix)-cut]) && !utf8.FullRune(tail) {
+			vstate[4] = 1
+			return true
+		}
+	}
+	return false
 }
 
 // scanStreamChunk scans complete aligned 64-byte blocks of b with the fused
@@ -92,8 +124,8 @@ func scanStreamChunk(
 			prevScalar = false
 			continue
 		}
-		switch {
-		case c == '"':
+		switch c {
+		case '"':
 			if written >= cap(idx) {
 				idx = growStreamIndexes(idx, written)
 			}
@@ -102,9 +134,9 @@ func scanStreamChunk(
 			written++
 			inString = true
 			prevScalar = false
-		case c == ' ' || c == '\t' || c == '\n' || c == '\r':
+		case ' ', '\t', '\n', '\r':
 			prevScalar = false
-		case c == '[' || c == ']' || c == '{' || c == '}' || c == ',' || c == ':':
+		case '[', ']', '{', '}', ',', ':':
 			if written >= cap(idx) {
 				idx = growStreamIndexes(idx, written)
 			}
@@ -119,10 +151,6 @@ func scanStreamChunk(
 				out.PrefixBraceCount++
 			}
 			prevScalar = false
-		case c < 0x20:
-			out.Indexes = idx[:0]
-			out.PrefixBraceCount = 0
-			return
 		default:
 			if !prevScalar {
 				if written >= cap(idx) {
@@ -137,6 +165,9 @@ func scanStreamChunk(
 	}
 	out.PrefixEntries = written
 	idx = idx[:written]
+	var vstate [6]uint64
+	prefixOK := seedStreamPrefixUTF8(b[:prefix], &vstate)
+	fused := true
 	processed := 0
 	state := encodeScanState(inString, prevScalar, escaped)
 	base := prefix
@@ -156,6 +187,7 @@ func scanStreamChunk(
 		slots := cap(idx) - written
 		limit := slots / 64
 		if limit == 0 {
+			fused = false
 			var ok bool
 			idx, written, state, ok = appendStreamBlockGo(
 				idx,
@@ -181,6 +213,7 @@ func scanStreamChunk(
 			remain,
 			state,
 			base+processed*64,
+			&vstate,
 			braces[processed*2:],
 		)
 		written += w
@@ -194,6 +227,7 @@ func scanStreamChunk(
 		// invalid control byte. Process that block with the portable path so
 		// valid backslashes continue and bad controls report failure at the
 		// exact block.
+		fused = false
 		var ok bool
 		idx, written, state, ok = appendStreamBlockGo(
 			idx,
@@ -212,7 +246,13 @@ func scanStreamChunk(
 	}
 	out.Indexes = idx
 	out.Blocks = blocks
-	scanned := prefix + blocks*64
-	out.UTF8Err = !sjutf8.ValidPrefix(b, scanned)
 	out.OK = true
+	switch {
+	case !prefixOK:
+		out.UTF8Err = true
+	case fused:
+		out.UTF8Err = vstate[2]|vstate[3] != 0
+	default:
+		out.UTF8Err = !sjutf8.ValidPrefix(b, prefix+blocks*64)
+	}
 }

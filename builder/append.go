@@ -4,7 +4,6 @@ import (
 	"unsafe"
 
 	"github.com/sleepingeight/sj/internal/number"
-	"github.com/sleepingeight/sj/internal/stage1"
 )
 
 // Key writes an object key. It must be called inside an object,
@@ -41,7 +40,7 @@ func (b *Builder) Key(k string) *Builder {
 			src := unsafe.Pointer(unsafe.StringData(k))
 			w0 := number.LoadLittle64(src)
 			w1 := number.LoadLittle64(unsafe.Add(src, l-8))
-			if stage1.HasEscapeWord(w0)|stage1.HasEscapeWord(w1) == 0 {
+			if hasEscapeWord(w0)|hasEscapeWord(w1) == 0 {
 				number.PutLittle64(q, w0)
 				number.PutLittle64(unsafe.Add(q, l-8), w1)
 			} else {
@@ -51,7 +50,7 @@ func (b *Builder) Key(k string) *Builder {
 			src := unsafe.Pointer(unsafe.StringData(k))
 			l0 := number.LoadLittle32(src)
 			l1 := number.LoadLittle32(unsafe.Add(src, l-4))
-			if stage1.HasEscapeWord(uint64(l0)|uint64(l1)<<32) == 0 {
+			if hasEscapeWord(uint64(l0)|uint64(l1)<<32) == 0 {
 				number.PutLittle32(q, l0)
 				number.PutLittle32(unsafe.Add(q, l-4), l1)
 			} else {
@@ -128,7 +127,7 @@ func (b *Builder) AppendString(v string) *Builder {
 			src := unsafe.Pointer(unsafe.StringData(v))
 			w0 := number.LoadLittle64(src)
 			w1 := number.LoadLittle64(unsafe.Add(src, l-8))
-			if stage1.HasEscapeWord(w0)|stage1.HasEscapeWord(w1) == 0 {
+			if hasEscapeWord(w0)|hasEscapeWord(w1) == 0 {
 				number.PutLittle64(q, w0)
 				number.PutLittle64(unsafe.Add(q, l-8), w1)
 			} else {
@@ -138,7 +137,7 @@ func (b *Builder) AppendString(v string) *Builder {
 			src := unsafe.Pointer(unsafe.StringData(v))
 			l0 := number.LoadLittle32(src)
 			l1 := number.LoadLittle32(unsafe.Add(src, l-4))
-			if stage1.HasEscapeWord(uint64(l0)|uint64(l1)<<32) == 0 {
+			if hasEscapeWord(uint64(l0)|uint64(l1)<<32) == 0 {
 				number.PutLittle32(q, l0)
 				number.PutLittle32(unsafe.Add(q, l-4), l1)
 			} else {

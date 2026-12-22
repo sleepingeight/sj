@@ -1,0 +1,407 @@
+//go:build amd64
+
+#include "textflag.h"
+
+// Westmere (SSE4.2/SSSE3/PCLMULQDQ/POPCNT) minify compress kernels.
+// They use PSHUFB table lookups for whitespace classification and the
+// simdjson thintable_epi8 pshufb packing algorithm for compression.
+
+// func minifyCompress64Westmere(dst []byte, src []byte, drop uint64) uintptr
+TEXT ·minifyCompress64Westmere(SB), NOSPLIT, $0-64
+	MOVQ dst+0(FP), DI
+	MOVQ src+24(FP), SI
+	MOVQ drop+48(FP), DX
+	MOVOU (SI), X0
+	MOVOU 16(SI), X1
+	MOVOU 32(SI), X2
+	MOVOU 48(SI), X3
+	MOVOU ·minifyAdd8X(SB), X7
+	LEAQ ·minifyThinTable(SB), R8
+	LEAQ ·minifyCombineTable(SB), R9
+	XORQ R13, R13
+
+	// Chunk 0.
+	MOVL DX, AX
+	SHRQ $16, DX
+	MOVQ AX, R15
+	ANDL $0xffff, R15
+	POPCNTQ R15, R15
+	MOVQ AX, BX
+	ANDL $0xff, BX
+	SHRQ $8, AX
+	ANDL $0xff, AX
+	MOVQ (R8)(BX*8), X9
+	PINSRQ $1, (R8)(AX*8), X9
+	PADDB X7, X9
+	PSHUFB X9, X0
+	POPCNTQ BX, BX
+	SHLQ $4, BX
+	MOVOU (R9)(BX*1), X10
+	PSHUFB X10, X0
+	MOVOU X0, (DI)
+	MOVQ $16, CX
+	SUBQ R15, CX
+	ADDQ CX, DI
+	ADDQ CX, R13
+
+	// Chunk 1.
+	MOVL DX, AX
+	SHRQ $16, DX
+	MOVQ AX, R15
+	ANDL $0xffff, R15
+	POPCNTQ R15, R15
+	MOVQ AX, BX
+	ANDL $0xff, BX
+	SHRQ $8, AX
+	ANDL $0xff, AX
+	MOVQ (R8)(BX*8), X9
+	PINSRQ $1, (R8)(AX*8), X9
+	PADDB X7, X9
+	PSHUFB X9, X1
+	POPCNTQ BX, BX
+	SHLQ $4, BX
+	MOVOU (R9)(BX*1), X10
+	PSHUFB X10, X1
+	MOVOU X1, (DI)
+	MOVQ $16, CX
+	SUBQ R15, CX
+	ADDQ CX, DI
+	ADDQ CX, R13
+
+	// Chunk 2.
+	MOVL DX, AX
+	SHRQ $16, DX
+	MOVQ AX, R15
+	ANDL $0xffff, R15
+	POPCNTQ R15, R15
+	MOVQ AX, BX
+	ANDL $0xff, BX
+	SHRQ $8, AX
+	ANDL $0xff, AX
+	MOVQ (R8)(BX*8), X9
+	PINSRQ $1, (R8)(AX*8), X9
+	PADDB X7, X9
+	PSHUFB X9, X2
+	POPCNTQ BX, BX
+	SHLQ $4, BX
+	MOVOU (R9)(BX*1), X10
+	PSHUFB X10, X2
+	MOVOU X2, (DI)
+	MOVQ $16, CX
+	SUBQ R15, CX
+	ADDQ CX, DI
+	ADDQ CX, R13
+
+	// Chunk 3.
+	MOVL DX, AX
+	MOVQ AX, R15
+	ANDL $0xffff, R15
+	POPCNTQ R15, R15
+	MOVQ AX, BX
+	ANDL $0xff, BX
+	SHRQ $8, AX
+	ANDL $0xff, AX
+	MOVQ (R8)(BX*8), X9
+	PINSRQ $1, (R8)(AX*8), X9
+	PADDB X7, X9
+	PSHUFB X9, X3
+	POPCNTQ BX, BX
+	SHLQ $4, BX
+	MOVOU (R9)(BX*1), X10
+	PSHUFB X10, X3
+	MOVOU X3, (DI)
+	MOVQ $16, CX
+	SUBQ R15, CX
+	ADDQ CX, R13
+
+	MOVQ R13, ret+56(FP)
+	RET
+
+// func minifyBlocks64Westmere(src *byte, dst *byte, blocks uintptr, state uintptr) (written uintptr, newState uintptr)
+TEXT ·minifyBlocks64Westmere(SB), NOSPLIT, $0-48
+	MOVQ src+0(FP), SI
+	MOVQ dst+8(FP), DI
+	MOVQ blocks+16(FP), R12
+	MOVQ state+24(FP), AX
+	MOVQ AX, R10
+	ANDQ $1, R10
+	NEGQ R10
+	SHRQ $1, AX
+	ANDQ $1, AX
+	MOVQ AX, R11
+	XORQ R13, R13
+	TESTQ R12, R12
+	JZ wmBlocksReturn
+	MOVOU ·minifyQuoteX(SB), X4
+	MOVOU ·minifyBackslashX(SB), X5
+	MOVOU ·minifyWSX(SB), X6
+	MOVOU ·minifyAdd8X(SB), X7
+
+wmBlocksLoop:
+	XORQ AX, AX
+	XORQ BX, BX
+	XORQ CX, CX
+
+	// Classify chunks 3, 2, 1, 0 so the packed masks land in bit order.
+	MOVOU 48(SI), X3
+	MOVOU X3, X9
+	PCMPEQB X4, X9
+	PMOVMSKB X9, R15
+	SHLQ $16, AX
+	ORQ R15, AX
+	MOVOU X3, X9
+	PCMPEQB X5, X9
+	PMOVMSKB X9, R15
+	SHLQ $16, BX
+	ORQ R15, BX
+	MOVOU X6, X9
+	PSHUFB X3, X9
+	MOVOU X3, X10
+	PCMPEQB X9, X10
+	PMOVMSKB X10, R15
+	SHLQ $16, CX
+	ORQ R15, CX
+
+	MOVOU 32(SI), X2
+	MOVOU X2, X9
+	PCMPEQB X4, X9
+	PMOVMSKB X9, R15
+	SHLQ $16, AX
+	ORQ R15, AX
+	MOVOU X2, X9
+	PCMPEQB X5, X9
+	PMOVMSKB X9, R15
+	SHLQ $16, BX
+	ORQ R15, BX
+	MOVOU X6, X9
+	PSHUFB X2, X9
+	MOVOU X2, X10
+	PCMPEQB X9, X10
+	PMOVMSKB X10, R15
+	SHLQ $16, CX
+	ORQ R15, CX
+
+	MOVOU 16(SI), X1
+	MOVOU X1, X9
+	PCMPEQB X4, X9
+	PMOVMSKB X9, R15
+	SHLQ $16, AX
+	ORQ R15, AX
+	MOVOU X1, X9
+	PCMPEQB X5, X9
+	PMOVMSKB X9, R15
+	SHLQ $16, BX
+	ORQ R15, BX
+	MOVOU X6, X9
+	PSHUFB X1, X9
+	MOVOU X1, X10
+	PCMPEQB X9, X10
+	PMOVMSKB X10, R15
+	SHLQ $16, CX
+	ORQ R15, CX
+
+	MOVOU (SI), X0
+	MOVOU X0, X9
+	PCMPEQB X4, X9
+	PMOVMSKB X9, R15
+	SHLQ $16, AX
+	ORQ R15, AX
+	MOVOU X0, X9
+	PCMPEQB X5, X9
+	PMOVMSKB X9, R15
+	SHLQ $16, BX
+	ORQ R15, BX
+	MOVOU X6, X9
+	PSHUFB X0, X9
+	MOVOU X0, X10
+	PCMPEQB X9, X10
+	PMOVMSKB X10, R15
+	SHLQ $16, CX
+	ORQ R15, CX
+
+	// Escape handling and real-quote mask.
+	TESTQ BX, BX
+	JZ wmNoBackslash
+	MOVQ R11, R15
+	MOVQ BX, DX
+	MOVQ R15, R8
+	NOTQ R8
+	ANDQ R8, DX
+	MOVQ DX, R8
+	SHLQ $1, R8
+	MOVQ $0xaaaaaaaaaaaaaaaa, R9
+	ORQ R9, R8
+	SUBQ DX, R8
+	XORQ R9, R8
+	MOVQ R8, R9
+	ANDQ BX, R9
+	SHRQ $63, R9
+	ORQ R15, BX
+	XORQ R8, BX
+	NOTQ BX
+	ANDQ BX, AX
+	MOVQ R9, R11
+	JMP wmQuotes
+wmNoBackslash:
+	MOVQ R11, R15
+	NOTQ R15
+	ANDQ R15, AX
+	XORQ R11, R11
+
+wmQuotes:
+	TESTQ AX, AX
+	JZ wmNoQuotes
+	MOVQ AX, DX
+	MOVQ DX, R8
+	SHLQ $1, R8
+	XORQ R8, DX
+	MOVQ DX, R8
+	SHLQ $2, R8
+	XORQ R8, DX
+	MOVQ DX, R8
+	SHLQ $4, R8
+	XORQ R8, DX
+	MOVQ DX, R8
+	SHLQ $8, R8
+	XORQ R8, DX
+	MOVQ DX, R8
+	SHLQ $16, R8
+	XORQ R8, DX
+	MOVQ DX, R8
+	SHLQ $32, R8
+	XORQ R8, DX
+	XORQ R10, DX
+	MOVQ DX, R10
+	SARQ $63, R10
+	XORQ AX, DX
+	NOTQ DX
+	ANDQ CX, DX
+	JMP wmDrop
+wmNoQuotes:
+	MOVQ R10, R8
+	NOTQ R8
+	MOVQ CX, DX
+	ANDQ R8, DX
+
+wmDrop:
+	TESTQ DX, DX
+	JZ wmStoreAll
+	CMPQ DX, $-1
+	JE wmNext
+	LEAQ ·minifyThinTable(SB), R8
+	LEAQ ·minifyCombineTable(SB), R9
+
+	MOVL DX, AX
+	SHRQ $16, DX
+	MOVQ AX, R15
+	ANDL $0xffff, R15
+	POPCNTQ R15, R15
+	MOVQ AX, BX
+	ANDL $0xff, BX
+	SHRQ $8, AX
+	ANDL $0xff, AX
+	MOVQ (R8)(BX*8), X9
+	PINSRQ $1, (R8)(AX*8), X9
+	PADDB X7, X9
+	PSHUFB X9, X0
+	POPCNTQ BX, BX
+	SHLQ $4, BX
+	MOVOU (R9)(BX*1), X10
+	PSHUFB X10, X0
+	MOVOU X0, (DI)
+	MOVQ $16, CX
+	SUBQ R15, CX
+	ADDQ CX, DI
+	ADDQ CX, R13
+
+	MOVL DX, AX
+	SHRQ $16, DX
+	MOVQ AX, R15
+	ANDL $0xffff, R15
+	POPCNTQ R15, R15
+	MOVQ AX, BX
+	ANDL $0xff, BX
+	SHRQ $8, AX
+	ANDL $0xff, AX
+	MOVQ (R8)(BX*8), X9
+	PINSRQ $1, (R8)(AX*8), X9
+	PADDB X7, X9
+	PSHUFB X9, X1
+	POPCNTQ BX, BX
+	SHLQ $4, BX
+	MOVOU (R9)(BX*1), X10
+	PSHUFB X10, X1
+	MOVOU X1, (DI)
+	MOVQ $16, CX
+	SUBQ R15, CX
+	ADDQ CX, DI
+	ADDQ CX, R13
+
+	MOVL DX, AX
+	SHRQ $16, DX
+	MOVQ AX, R15
+	ANDL $0xffff, R15
+	POPCNTQ R15, R15
+	MOVQ AX, BX
+	ANDL $0xff, BX
+	SHRQ $8, AX
+	ANDL $0xff, AX
+	MOVQ (R8)(BX*8), X9
+	PINSRQ $1, (R8)(AX*8), X9
+	PADDB X7, X9
+	PSHUFB X9, X2
+	POPCNTQ BX, BX
+	SHLQ $4, BX
+	MOVOU (R9)(BX*1), X10
+	PSHUFB X10, X2
+	MOVOU X2, (DI)
+	MOVQ $16, CX
+	SUBQ R15, CX
+	ADDQ CX, DI
+	ADDQ CX, R13
+
+	MOVL DX, AX
+	MOVQ AX, R15
+	ANDL $0xffff, R15
+	POPCNTQ R15, R15
+	MOVQ AX, BX
+	ANDL $0xff, BX
+	SHRQ $8, AX
+	ANDL $0xff, AX
+	MOVQ (R8)(BX*8), X9
+	PINSRQ $1, (R8)(AX*8), X9
+	PADDB X7, X9
+	PSHUFB X9, X3
+	POPCNTQ BX, BX
+	SHLQ $4, BX
+	MOVOU (R9)(BX*1), X10
+	PSHUFB X10, X3
+	MOVOU X3, (DI)
+	MOVQ $16, CX
+	SUBQ R15, CX
+	ADDQ CX, DI
+	ADDQ CX, R13
+	JMP wmNext
+
+wmStoreAll:
+	MOVOU X0, (DI)
+	MOVOU X1, 16(DI)
+	MOVOU X2, 32(DI)
+	MOVOU X3, 48(DI)
+	ADDQ $64, DI
+	ADDQ $64, R13
+
+wmNext:
+	ADDQ $64, SI
+	SUBQ $1, R12
+	JNZ wmBlocksLoop
+
+wmBlocksReturn:
+	MOVQ R13, written+32(FP)
+	MOVQ R10, AX
+	ANDQ $1, AX
+	MOVQ R11, BX
+	SHLQ $1, BX
+	ORQ BX, AX
+	MOVQ AX, newState+40(FP)
+	RET

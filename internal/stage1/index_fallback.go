@@ -2,10 +2,11 @@
 
 package stage1
 
-func scanIndexesWithBackslash(
+func scanIndexesWithBackslashState(
 	b []byte,
 	n int,
 	indexes []uint32,
-) ([]uint32, bool, error) {
-	return scanIndexesWithBackslashPortable(b, n, indexes)
+	st *scanState,
+) ([]uint32, error) {
+	return scanIndexesWithBackslashPortableState(b, n, indexes, st)
 }

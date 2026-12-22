@@ -105,6 +105,7 @@ func (e Element) Int64() (int64, error) {
 		if v <= math.MaxInt64 {
 			return int64(v), nil
 		}
+		return 0, staticError(sjerr.CodeNumberOutOfRange)
 	}
 	return 0, staticError(sjerr.CodeIncorrectType)
 }
@@ -121,6 +122,7 @@ func (e Element) Uint64() (uint64, error) {
 		if int64(v) >= 0 {
 			return v, nil
 		}
+		return 0, staticError(sjerr.CodeNumberOutOfRange)
 	}
 	return 0, staticError(sjerr.CodeIncorrectType)
 }
@@ -323,8 +325,16 @@ func (e Element) At(i int) (Element, error) {
 		}
 		return Element{doc: e.doc, pos: e.pos + 1 + i}, nil
 	}
-	count := (cell >> 32) & 0xffffff
+	count := int((cell >> 32) & 0xffffff)
 	if count < tapeCountMax && uint(i) >= uint(count) {
+		return Element{}, staticError(sjerr.CodeIndexOutOfBounds)
+	}
+	// A reverse step costs about half a forward step, so walk from the
+	// nearer end whenever the exact count is known.
+	if count < tapeCountMax && i > count/2 {
+		if child, ok := e.containerChildReverse(i); ok {
+			return child, nil
+		}
 		return Element{}, staticError(sjerr.CodeIndexOutOfBounds)
 	}
 	child, ok := e.containerChild(i)
@@ -332,6 +342,23 @@ func (e Element) At(i int) (Element, error) {
 		return Element{}, staticError(sjerr.CodeIndexOutOfBounds)
 	}
 	return child, nil
+}
+
+// containerChildReverse returns the i-th array child by walking back from the
+// array end. A closing container cell links to its opening cell, so one tape
+// load per skipped element is enough.
+func (e Element) containerChildReverse(i int) (Element, bool) {
+	doc := e.doc
+	tp := unsafe.Pointer(doc.tapePtr)
+	cell := *(*uint64)(unsafe.Add(tp, uintptr(e.pos)*8))
+	if uint8(cell>>tapeTagShift) != tagArrayStart {
+		return Element{}, false
+	}
+	q := int(cell&0xffffffff) - 2 // final cell of the last element
+	for idx := int((cell>>32)&0xffffff) - 1; idx > i; idx-- {
+		q = reverseElementStart(doc, q) - 1
+	}
+	return Element{doc: doc, pos: reverseElementStart(doc, q)}, true
 }
 
 // Get returns the value for key in an object element.

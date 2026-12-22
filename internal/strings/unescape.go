@@ -4,7 +4,7 @@ package strings
 import (
 	"encoding/binary"
 	"math/bits"
-	"slices"
+	"unsafe"
 
 	"github.com/sleepingeight/sj/internal/sjerr"
 	"github.com/sleepingeight/sj/internal/stage1"
@@ -74,8 +74,11 @@ func copyAndFind64Portable(src []byte, dst []byte) (stringChunkMasks, int) {
 func UnescapeString(b []byte, start int, end int, dst []byte) ([]byte, error) {
 	i := start + 1
 	last := end - 1 // index of closing quote
-	// Decoding never expands a token beyond its raw content length.
-	dst = slices.Grow(dst, end-start-2)
+	if dst == nil {
+		// Decoding never expands a token beyond its raw content length, so
+		// one reservation covers a fresh destination.
+		dst = make([]byte, 0, end-start-2)
+	}
 	for i < last {
 		// Handle a leading escape or control byte directly so escaped runs
 		// avoid a speculative chunk copy that would be discarded.
@@ -111,7 +114,11 @@ func UnescapeString(b []byte, start int, end int, dst []byte) ([]byte, error) {
 		// event there. Plain chunks use one call for 64 bytes.
 		if i+64 <= last {
 			base := len(dst)
-			dst = dst[:base+64]
+			if cap(dst)-base < 64 {
+				dst = append(dst, make([]byte, 64)...)
+			} else {
+				dst = dst[:base+64]
+			}
 			m, scanned := copyAndFind64(b[i:i+64], dst[base:base+64])
 			if scanned < 64 {
 				dst = dst[:base+scanned]
@@ -166,7 +173,11 @@ func UnescapeString(b []byte, start int, end int, dst []byte) ([]byte, error) {
 		// event are truncated away below.
 		if i+32 <= last {
 			base := len(dst)
-			dst = dst[:base+32]
+			if cap(dst)-base < 32 {
+				dst = append(dst, make([]byte, 32)...)
+			} else {
+				dst = dst[:base+32]
+			}
 			m := copyAndFind32(b[i:i+32], dst[base:base+32])
 			bs, ctrl := m.backslashes, m.controls
 			bsDist, ctrlDist := -1, -1
@@ -313,6 +324,30 @@ func appendEscape(b []byte, i int, last int, dst []byte) ([]byte, int, error) {
 func appendUnicodeRun(b []byte, i int, last int, dst []byte) ([]byte, int, error) {
 	if last > len(b) {
 		last = len(b)
+	}
+	if haveUnicodeRunASM {
+		for {
+			if i+1 >= last || b[i] != '\\' || b[i+1] != 'u' {
+				return dst, i, nil
+			}
+			if cap(dst)-len(dst) < 64 {
+				dst = append(dst, make([]byte, 64)...)
+				dst = dst[:len(dst)-64]
+			}
+			nn, ni, st := decodeUnicodeRun(
+				&b[0], i, last, unsafe.SliceData(dst), len(dst), cap(dst),
+				&hexDecode32[0][0],
+			)
+			dst = dst[:nn]
+			i = ni
+			if st == 0 {
+				return dst, i, nil
+			}
+			if st == 2 {
+				continue
+			}
+			return appendUnicodeRunSlow(b, i, last, dst)
+		}
 	}
 	for {
 		if i+1 >= last || b[i] != '\\' || b[i+1] != 'u' {
@@ -486,3 +521,8 @@ func appendRune(dst []byte, cp int) []byte {
 			0x80|byte((cp>>6)&0x3F), 0x80|byte(cp&0x3F))
 	}
 }
+
+// DecodeBodyInPlace decodes simple escapes and three-byte BMP \u escapes in
+// place over a raw string body copy. ok=false means the caller must run the
+// general unescaper.
+func DecodeBodyInPlace(raw []byte) (int, bool) { return decodeBodyInPlace(raw) }

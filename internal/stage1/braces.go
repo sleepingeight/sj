@@ -6,7 +6,8 @@ package stage1
 // braces outside strings. It returns false for zero blocks, short inputs, or
 // unbalanced braces.
 func CheckBraces(b []byte, braces []uint64, blocks, maxDepth int) bool {
-	if blocks <= 0 || len(braces) < 2*blocks || blocks > len(b)/StreamChunkBlockSize {
+	maxBlocks := (len(b) + StreamChunkBlockSize - 1) / StreamChunkBlockSize
+	if blocks <= 0 || len(braces) < 2*blocks || blocks > maxBlocks {
 		return false
 	}
 	return checkBraces(b, braces, blocks, maxDepth)

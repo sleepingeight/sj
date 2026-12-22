@@ -199,6 +199,9 @@ func errorFromInternal(err error) error {
 	if err == nil {
 		return nil
 	}
+	if e, ok := err.(*sjerr.Error); ok {
+		return newError(Code(e.Code), e.Offset)
+	}
 	if e, ok := errors.AsType[*sjerr.Error](err); ok {
 		return newError(Code(e.Code), e.Offset)
 	}
@@ -219,9 +222,12 @@ func CodeOf(err error) Code {
 	if err == nil {
 		return CodeOK
 	}
-	// Fast path: avoid walking the error tree when err is directly an *Error.
+	// Fast paths: avoid walking the error tree for the common direct types.
 	if e, ok := err.(*Error); ok {
 		return e.Code
+	}
+	if e, ok := err.(*sjerr.Error); ok {
+		return Code(e.Code)
 	}
 	if e, ok := errors.AsType[*Error](err); ok {
 		return e.Code

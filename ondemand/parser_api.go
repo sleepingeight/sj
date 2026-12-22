@@ -8,7 +8,6 @@ import (
 	"github.com/sleepingeight/sj"
 	"github.com/sleepingeight/sj/internal/sjerr"
 	"github.com/sleepingeight/sj/internal/stage1"
-	sjutf8 "github.com/sleepingeight/sj/internal/utf8"
 )
 
 const minODCapacity = 32
@@ -154,27 +153,48 @@ func (p *Parser) scanPaddedInto(
 	indexes []uint32,
 	allowIncomplete bool,
 ) ([]uint32, error) {
-	idx, sawBackslash, err := stage1.ScanIndexesWithBackslash(b, n, indexes[:0])
+	// A lone scalar needs no stage-1 scan: index it directly and cache
+	// the parsed scalar for the accessors. Objects and arrays starting with
+	// an object are left to the general scanner.
+	if !allowIncomplete && n > 0 && b[0] != '{' && (b[0] != '[' || n <= 1 || b[1] != '{') {
+		if idx, sc, ok := tryScalarIndex(indexes, b, n); ok {
+			md := min(p.MaxNestingDepth(), int(depthMask))
+			it.reset(b, n, idx, uint32(md))
+			it.scalarKind = sc.kind &^ scalarRootFlag
+			it.scalarVal = sc.val
+			it.noBackslash = true
+			setDocumentRoot(doc, it)
+			return idx, nil
+		}
+	}
+	indexes = stage1.SeedIndexScratch(indexes[:0], n)
+	idx, res, err := stage1.ScanIndexesWithOptions(
+		b,
+		n,
+		indexes,
+		stage1.ScanOptions{ValidateUTF8: true, PadScratch: &p.padScratch},
+	)
 	if err != nil {
 		if !allowIncomplete || sj.CodeOf(err) != sj.CodeUnclosedString || len(idx) == 0 {
 			return idx, publicError(err)
 		}
-		unclosedStart := int(idx[len(idx)-1])
-		idx = append(idx, uint32(n), uint32(n))
-		if !sjutf8.ValidWithIncompleteTail(b, n, unclosedStart) {
+		if !res.UTF8OK {
 			return idx, staticError(sjerr.CodeUTF8)
 		}
+		idx = append(idx, uint32(n), uint32(n))
 	} else {
 		if len(idx) <= 2 {
 			return idx, errAt(sjerr.CodeEmpty, int64(n))
 		}
-		if !sjutf8.Valid(b[:n]) {
+		if !res.UTF8OK {
 			return idx, staticError(sjerr.CodeUTF8)
 		}
 	}
+	sawBackslash := res.SawBackslash
 	md := min(p.MaxNestingDepth(), int(depthMask))
 	it.reset(b, n, idx, uint32(md))
 	it.noBackslash = !sawBackslash
+	it.allowIncomplete = allowIncomplete
 	setDocumentRoot(doc, it)
 	return idx, nil
 }
@@ -248,7 +268,7 @@ func (p *Parser) iterateIntoDocument(doc *Document, b []byte, n int) (*Document,
 	var target *Document
 	if newDoc {
 		it = new(iterator)
-		target = &Document{v: Value{it: it, start: 0}}
+		target = &Document{v: Value{it: it, start: 0, depth: 1}}
 	} else {
 		it = doc.v.it
 		target = doc

@@ -72,7 +72,6 @@ type tinyParser struct {
 // or empty object, ignoring surrounding JSON whitespace. It keeps the tape
 // layout of the fused tiny parser and falls back for every other shape.
 func (p *Parser) tryParseEmptyContainer(b []byte, n int) (Element, bool) {
-	p.invalidateDoc()
 	start := 0
 	for start < n && b[start] <= ' ' && isJSONWhitespace(b[start]) {
 		start++
@@ -117,7 +116,6 @@ func (p *Parser) tryParseEmptyContainer(b []byte, n int) (Element, bool) {
 // Escaped, non-ASCII, control, unclosed, or trailing-content inputs return
 // false so the regular paths keep their exact behavior.
 func (p *Parser) tryParsePlainRootString(b []byte, n int) (Element, bool) {
-	p.invalidateDoc()
 	if n < 2 || b[0] != '"' {
 		return Element{}, false
 	}
@@ -372,7 +370,6 @@ closed:
 
 // tryParseTinyDOM attempts the fused tiny parser for b[:n].
 func (p *Parser) tryParseTinyDOM(b []byte, n int) (Element, bool, error) {
-	p.invalidateDoc()
 	if n <= 0 || n > tinyFusedMaxLen {
 		return Element{}, false, nil
 	}
@@ -452,11 +449,12 @@ func (p *Parser) tryParseTinyDOM(b []byte, n int) (Element, bool, error) {
 		}
 	}
 	if fastIncomplete {
+		p.invalidateDoc()
 		p.indexes = tp.idx
 		if !tp.useDoc {
 			p.spareTape, p.spareNums, p.spareStrs = tp.tape[:0], tp.nums[:0], tp.strs[:0]
 		}
-		return Element{}, true, errAt(sjerr.CodeIncompleteArrayOrObject, int64(n))
+		return Element{}, true, errAt(sjerr.CodeTape, int64(n))
 	}
 	if !parsed && !tp.parseDocument() {
 		p.indexes = tp.idx
@@ -464,7 +462,8 @@ func (p *Parser) tryParseTinyDOM(b []byte, n int) (Element, bool, error) {
 			p.spareTape, p.spareNums, p.spareStrs = tp.tape[:0], tp.nums[:0], tp.strs[:0]
 		}
 		if tp.short {
-			return Element{}, true, errAt(sjerr.CodeIncompleteArrayOrObject, int64(n))
+			p.invalidateDoc()
+			return Element{}, true, errAt(sjerr.CodeTape, int64(n))
 		}
 		return Element{}, false, nil
 	}

@@ -63,6 +63,9 @@ func (v Value) Int8() (int8, error) {
 }
 
 func (v Value) narrowUint(max uint64) (uint64, error) {
+	if v.it != nil && uint(v.start) < uint(v.it.idxLen) && v.it.byteAt(v.start) == '-' {
+		return 0, staticError(sjerr.CodeIncorrectType)
+	}
 	num, err := v.parseIntOnly()
 	if err != nil {
 		return 0, err
@@ -74,7 +77,10 @@ func (v Value) narrowUint(max uint64) (uint64, error) {
 		}
 		return num.U64, nil
 	case NumInt64:
-		if num.I64 < 0 || uint64(num.I64) > max {
+		if num.I64 < 0 {
+			return 0, staticError(sjerr.CodeIncorrectType)
+		}
+		if uint64(num.I64) > max {
 			return 0, staticError(sjerr.CodeNumberOutOfRange)
 		}
 		return uint64(num.I64), nil
@@ -94,7 +100,10 @@ func (v Value) narrowInt(min, max int64) (int64, error) {
 		}
 		return num.I64, nil
 	case NumUint64:
-		if num.U64 > uint64(max) {
+		if num.U64 > math.MaxInt64 {
+			return 0, staticError(sjerr.CodeIncorrectType)
+		}
+		if int64(num.U64) > max {
 			return 0, staticError(sjerr.CodeNumberOutOfRange)
 		}
 		return int64(num.U64), nil
@@ -116,18 +125,18 @@ func (v Value) Float32() (float32, error) {
 	neg := int(((uint32(c) ^ 45) - 1) >> 31)
 	if j := start + neg; j < it.n {
 		if f, ok := number.ParseODFloat32Head(it.b, it.n, neg, j); ok {
-			it.pos = v.start + 1
+			it.advanceAt(v.start)
 			return f, nil
 		}
 	}
 	f, advanced, err := number.ParseODFloat32(it.b, start, it.n)
 	if advanced {
-		it.pos = v.start + 1
+		it.advanceAt(v.start)
 	}
 	if err != nil {
 		return 0, publicError(err)
 	}
-	it.pos = v.start + 1
+	it.advanceAt(v.start)
 	return f, nil
 }
 
@@ -154,10 +163,10 @@ func (v Value) IsInteger() (bool, error) {
 	}
 	it := v.it
 	c := it.byteAt(v.start)
-	if c != '-' && (c < '0' || c > '9') {
-		return false, staticError(sjerr.CodeIncorrectType)
-	}
 	start := it.at(v.start)
+	if c != '-' && (c < '0' || c > '9') {
+		return false, errAt(sjerr.CodeNumber, int64(start))
+	}
 	end := start
 	for end < it.n && !number.NumberTerminators[it.b[end]] {
 		end++
@@ -183,10 +192,10 @@ func (v Value) NumberType() (NumKind, error) {
 	}
 	it := v.it
 	c := it.byteAt(v.start)
-	if c != '-' && (c < '0' || c > '9') {
-		return 0, staticError(sjerr.CodeIncorrectType)
-	}
 	start := it.at(v.start)
+	if c != '-' && (c < '0' || c > '9') {
+		return 0, errAt(sjerr.CodeNumber, int64(start))
+	}
 	end := start
 	for end < it.n && !number.NumberTerminators[it.b[end]] {
 		end++
@@ -269,5 +278,5 @@ func (v Value) AtEnd() bool {
 		return false
 	}
 	end, err := v.skipValue(v.start)
-	return err == nil && cur.pos >= end-1
+	return err == nil && cur.pos >= end-1 && end >= it.count()
 }

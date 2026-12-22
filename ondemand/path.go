@@ -1,7 +1,6 @@
 package ondemand
 
 import (
-	"strconv"
 	"strings"
 
 	"github.com/sleepingeight/sj"
@@ -29,45 +28,31 @@ func (v Value) findFieldFresh(key string) (Value, error) {
 	if v.start+1 >= it.idxLen {
 		return Value{}, errAt(sjerr.CodeIncompleteArrayOrObject, int64(it.n))
 	}
-	pos, _, found, err := v.findMemberFrom(v.start+1, key, -1)
+	if v.start == 0 {
+		if err := it.checkRootObject(); err != nil {
+			return Value{}, err
+		}
+	}
+	if it.err != sjerr.CodeOK {
+		return Value{}, errAt(it.err, it.errOff)
+	}
+	o := Object{v: v}
+	pos, _, found, err := o.scanObjectFields(v.start+1, key, -1)
 	if err != nil {
+		it.abandon()
 		return Value{}, err
 	}
 	if !found {
 		return Value{}, staticError(sjerr.CodeNoSuchField)
 	}
-	return Value{it: it, start: pos}, nil
+	it.pos = pos
+	return Value{it: it, start: pos, depth: v.valueDepth() + 1}, nil
 }
 
-// parseArrayPointerSegment parses an array index token from AtPointer or
-// AtPath, validating each byte in order like C++. Only a terminal "-" token
-// reports CodeIndexOutOfBounds; "-" with a following segment is a non-digit
-// CodeIncorrectType. Overflow returns CodeIndexOutOfBounds before any later
-// non-digit byte is seen.
+// parseArrayPointerSegment parses an array index token from AtPointer or AtPath.
 func parseArrayPointerSegment(seg string, more bool) (int, error) {
-	if seg == "" {
-		return 0, staticError(sjerr.CodeInvalidJSONPointer)
-	}
-	if seg == "-" && !more {
-		return 0, staticError(sjerr.CodeIndexOutOfBounds)
-	}
-	const maxInt = int(^uint(0) >> 1)
-	value := 0
-	for i := range len(seg) {
-		c := seg[i]
-		if c < '0' || c > '9' {
-			return 0, staticError(sjerr.CodeIncorrectType)
-		}
-		if i > 0 && seg[0] == '0' {
-			return 0, staticError(sjerr.CodeInvalidJSONPointer)
-		}
-		d := int(c - '0')
-		if value > (maxInt-d)/10 {
-			return 0, staticError(sjerr.CodeIndexOutOfBounds)
-		}
-		value = value*10 + d
-	}
-	return value, nil
+	idx, err := pointer.ParseArrayToken(seg, more)
+	return idx, publicError(err)
 }
 
 // pointerSuffixWellFormed mirrors the C++ value/pointer fallback check: it
@@ -145,17 +130,32 @@ func (v Value) AtPointer(ptr string) (Value, error) {
 			return Value{}, staticError(sjerr.CodeInvalidJSONPointer)
 		}
 		if !more {
+			if err := cur.validateStringToken(); err != nil {
+				return Value{}, err
+			}
 			return cur, nil
 		}
 		remaining = nextRemaining
 	}
 }
 
-// AtPointer returns the value at a JSON Pointer relative to the object.
-func (o Object) AtPointer(ptr string) (Value, error) { return o.v.AtPointer(ptr) }
+// AtPointer returns the value at a JSON Pointer relative to the object. An
+// empty pointer is invalid on a container handle, as in C++.
+func (o Object) AtPointer(ptr string) (Value, error) {
+	if ptr == "" {
+		return Value{}, staticError(sjerr.CodeInvalidJSONPointer)
+	}
+	return o.v.AtPointer(ptr)
+}
 
-// AtPointer returns the value at a JSON Pointer relative to the array.
-func (a Array) AtPointer(ptr string) (Value, error) { return a.v.AtPointer(ptr) }
+// AtPointer returns the value at a JSON Pointer relative to the array. An
+// empty pointer is invalid on a container handle, as in C++.
+func (a Array) AtPointer(ptr string) (Value, error) {
+	if ptr == "" {
+		return Value{}, staticError(sjerr.CodeInvalidJSONPointer)
+	}
+	return a.v.AtPointer(ptr)
+}
 
 // AtPointer returns the root value at a JSON Pointer, rewinding the document
 // and clearing cached object cursors first. Scalar documents report
@@ -230,14 +230,10 @@ func (v Value) AtPath(path string) (Value, error) {
 		}
 		switch t {
 		case TypeObject:
-			key := seg.Key
-			if seg.IsIndex {
-				key = strconv.Itoa(seg.Index)
-			}
-			cur, err = cur.findFieldFresh(key)
+			cur, err = cur.findFieldFresh(seg.Key)
 		case TypeArray:
 			var idx int
-			if seg.IsIndex {
+			if seg.IsIndex && seg.Index >= 0 {
 				idx = seg.Index
 			} else {
 				idx, err = parseArrayPointerSegment(seg.Key, i+1 < len(segs))
@@ -307,7 +303,7 @@ func pathMatchingFailure(err error) bool {
 // Like C++, a quoted * segment also acts as a wildcard in wildcard walks.
 func pathWildcardFollows(segs []pointer.PathSeg, i int) bool {
 	for ; i < len(segs); i++ {
-		if segs[i].Wildcard || segs[i].Key == "*" {
+		if segs[i].Wildcard || strings.Contains(segs[i].Key, "*") {
 			return true
 		}
 	}
@@ -319,14 +315,18 @@ func pathWildcardFollows(segs []pointer.PathSeg, i int) bool {
 // are skipped. Returning an error from fn stops the walk and returns that
 // error.
 func (v Value) ForEachAtPathWithWildcard(path string, fn func(Value) error) error {
-	segs, err := pointer.ParsePath(path)
+	segs, err := pointer.ParseWildcardPath(path)
 	if err != nil {
 		return publicError(err)
 	}
 	var walk func(cur Value, i int) (bool, error)
+	wildcardSeen := false
 	walk = func(cur Value, i int) (bool, error) {
 		if i == len(segs) {
 			return false, fn(cur)
+		}
+		if cur.it != nil && i > 0 && i+1 >= int(cur.it.maxDepth&depthMask) {
+			return true, staticError(sjerr.CodeDepth)
 		}
 		seg := segs[i]
 		t, err := cur.Type()
@@ -334,10 +334,8 @@ func (v Value) ForEachAtPathWithWildcard(path string, fn func(Value) error) erro
 			return true, err
 		}
 		key := seg.Key
-		if seg.IsIndex {
-			key = strconv.Itoa(seg.Index)
-		}
-		if seg.Wildcard || key == "*" {
+		if seg.Wildcard || strings.Contains(key, "*") {
+			wildcardSeen = true
 			switch t {
 			case TypeObject:
 				obj, err := cur.Object()
@@ -389,7 +387,13 @@ func (v Value) ForEachAtPathWithWildcard(path string, fn func(Value) error) erro
 		case TypeObject:
 			next, err = cur.findFieldFresh(key)
 		case TypeArray:
-			idx, idxErr := pointer.ParseArrayIndex(key)
+			var idx int
+			idxErr := error(nil)
+			if seg.IsIndex && seg.Index >= 0 {
+				idx = seg.Index
+			} else {
+				idx, idxErr = pointer.ParseArrayIndex(key)
+			}
 			if idxErr != nil {
 				err = publicError(idxErr)
 			} else {
@@ -403,7 +407,7 @@ func (v Value) ForEachAtPathWithWildcard(path string, fn func(Value) error) erro
 			err = staticError(sjerr.CodeInvalidJSONPointer)
 		}
 		if err != nil {
-			if pathWildcardFollows(segs, i) && pathMatchingFailure(err) {
+			if (wildcardSeen || pathWildcardFollows(segs, i)) && pathMatchingFailure(err) {
 				return true, nil
 			}
 			return true, err

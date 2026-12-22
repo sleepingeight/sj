@@ -182,3 +182,323 @@ DATA ·stringChunkBitWeights+0(SB)/8, $0x8040201008040201
 DATA ·stringChunkBitWeights+8(SB)/8, $0x8040201008040201
 GLOBL ·stringChunkBitWeights(SB), RODATA|NOPTR, $16
 
+
+TEXT ·decodeUnicodeRun(SB), NOSPLIT, $0-80
+	MOVD b+0(FP), R0
+	MOVD i+8(FP), R1
+	MOVD last+16(FP), R2
+	MOVD dst+24(FP), R3
+	MOVD n+32(FP), R4
+	MOVD cap+40(FP), R5
+	MOVD tab+48(FP), R6
+	ADD $1024, R6, R13
+	ADD $2048, R6, R14
+	ADD $3072, R6, R15
+	MOVD $0xD800, R20
+	MOVD $0xDC00, R21
+	MOVD $0x3FF, R22
+	MOVD $0x7FF, R23
+	MOVD $0x755c, R24
+	MOVD $0xFFFF, R25
+	MOVD $0x800, R26
+urLoop:
+	ADD $1, R1, R7
+	CMP R2, R7
+	BHS urDone
+	ADD R0, R1, R7
+	MOVHU (R7), R8
+	CMP R24, R8
+	BNE urDone
+	ADD $6, R1, R8
+	CMP R2, R8
+	BGT urBail
+	ADD $4, R4, R8
+	CMP R5, R8
+	BHI urFull
+	ADD $2, R7, R7
+	MOVBU (R7), R8
+	MOVBU 1(R7), R9
+	MOVBU 2(R7), R10
+	MOVBU 3(R7), R11
+	LSL $2, R8, R8
+	MOVW (R6)(R8), R12
+	LSL $2, R9, R9
+	MOVW (R13)(R9), R9
+	ORR R9, R12, R12
+	LSL $2, R10, R10
+	MOVW (R14)(R10), R10
+	ORR R10, R12, R12
+	LSL $2, R11, R11
+	MOVW (R15)(R11), R11
+	ORR R11, R12, R12
+	SUB R20, R12, R16
+	CMP R22, R16
+	BHI urNotHigh
+	// High surrogate: require a following \u low surrogate.
+	ADD $12, R1, R8
+	CMP R2, R8
+	BGT urBail
+	ADD $4, R7, R8
+	MOVHU (R8), R16
+	CMP R24, R16
+	BNE urBail
+	SUB R20, R12, R19
+	LSL $10, R19, R19
+	ADD $2, R8, R7
+	MOVBU (R7), R8
+	MOVBU 1(R7), R9
+	MOVBU 2(R7), R10
+	MOVBU 3(R7), R11
+	LSL $2, R8, R8
+	MOVW (R6)(R8), R12
+	LSL $2, R9, R9
+	MOVW (R13)(R9), R9
+	ORR R9, R12, R12
+	LSL $2, R10, R10
+	MOVW (R14)(R10), R10
+	ORR R10, R12, R12
+	LSL $2, R11, R11
+	MOVW (R15)(R11), R11
+	ORR R11, R12, R12
+	SUB R21, R12, R12
+	CMP R22, R12
+	BHI urBail
+	ADD R12, R19, R12
+	ADD $0x10000, R12, R12
+	LSR $18, R12, R16
+	ADD $240, R16, R16
+	LSR $12, R12, R17
+	AND $0x3F, R17, R17
+	ADD $128, R17, R17
+	ORR R17<<8, R16, R16
+	LSR $6, R12, R17
+	AND $0x3F, R17, R17
+	ADD $128, R17, R17
+	ORR R17<<16, R16, R16
+	AND $0x3F, R12, R17
+	ADD $128, R17, R17
+	ORR R17<<24, R16, R16
+	MOVW R16, (R3)(R4)
+	ADD $4, R4, R4
+	ADD $12, R1, R1
+	B urLoop
+urNotHigh:
+	// Low surrogates are invalid here; anything else must be a BMP
+	// non-surrogate.
+	CMP R23, R16
+	BHI urCheckBMP
+	B urBail
+urCheckBMP:
+	CMP R25, R12
+	BHI urBail
+	CMP R26, R12
+	BLO urBail
+	LSR $12, R12, R16
+	ADD $224, R16, R16
+	LSR $6, R12, R17
+	AND $0x3F, R17, R17
+	ADD $128, R17, R17
+	ORR R17<<8, R16, R16
+	AND $0x3F, R12, R17
+	ADD $128, R17, R17
+	ORR R17<<16, R16, R16
+	MOVW R16, (R3)(R4)
+	ADD $3, R4, R4
+	ADD $6, R1, R1
+	B urLoop
+urDone:
+	MOVD $0, R7
+	B urRet
+urFull:
+	MOVD $2, R7
+	B urRet
+urBail:
+	MOVD $1, R7
+urRet:
+	MOVD R4, ret+56(FP)
+	MOVD R1, ret1+64(FP)
+	MOVD R7, ret2+72(FP)
+	RET
+
+TEXT ·decodeBodyInPlaceARM(SB), NOSPLIT, $0-32
+	MOVD src+0(FP), R0
+	MOVD rawLen+8(FP), R7
+	MOVD R0, R2
+	MOVD R0, R3
+	ADD R0, R7, R7
+	MOVD $·hexDecode32(SB), R4
+	ADD $1024, R4, R13
+	ADD $2048, R4, R14
+	ADD $3072, R4, R15
+	MOVD $·simpleEscapeTable(SB), R5
+	MOVD $0xFFFF, R19
+	MOVD $0x800, R20
+	MOVD $0xF800, R21
+	MOVD $0xD800, R22
+	VMOVI $92, V0.B16
+	VMOVI $32, V2.B16
+dbLoop:
+	MOVD R7, R9
+	SUB R2, R9, R9
+	CMP $16, R9
+	BLO dbScalarTop
+	VLD1 (R2), [V16.B16]
+	VCMEQ V0.B16, V16.B16, V17.B16
+	VCMHI V16.B16, V2.B16, V18.B16
+	VORR V17.B16, V18.B16, V17.B16
+	VADDV V17.B16, V19
+	VMOV V19.D[0], R12
+	CBNZ R12, dbScalarTop
+	VST1 [V16.B16], (R3)
+	ADD $16, R2, R2
+	ADD $16, R3, R3
+	B dbLoop
+dbScalarTop:
+	CMP R7, R2
+	BHS dbDone
+	MOVBU (R2), R8
+dbByte:
+	CMP $92, R8
+	BEQ dbEscape
+	CMP $32, R8
+	BLO dbBail
+	MOVB R8, (R3)
+	ADD $1, R2, R2
+	ADD $1, R3, R3
+	B dbScalarTop
+dbEscape:
+	ADD $6, R2, R9
+	CMP R7, R9
+	BHI dbTrySimple
+	MOVBU 1(R2), R8
+	CMP $117, R8
+	BNE dbTrySimple
+dbUnicodeLoop:
+	MOVBU 2(R2), R8
+	MOVBU 3(R2), R9
+	MOVBU 4(R2), R10
+	MOVBU 5(R2), R11
+	MOVW (R4)(R8<<2), R12
+	MOVW (R13)(R9<<2), R9
+	MOVW (R14)(R10<<2), R10
+	MOVW (R15)(R11<<2), R11
+	ORR R9, R12, R12
+	ORR R11, R10, R10
+	ORR R10, R12, R12
+	CMP $0xFFFF, R12
+	BHI dbBail
+	AND R21, R12, R17
+	CMP R22, R17
+	BEQ dbSurrogate
+	CMP $0x800, R12
+	BLO dbSmallCP
+	LSR $12, R12, R16
+	ADD $224, R16, R16
+	MOVB R16, (R3)
+	LSR $6, R12, R16
+	AND $0x3F, R16, R16
+	ADD $128, R16, R16
+	MOVB R16, 1(R3)
+	AND $0x3F, R12, R16
+	ADD $128, R16, R16
+	MOVB R16, 2(R3)
+	ADD $3, R3, R3
+	ADD $6, R2, R2
+	B dbUnicodeNextCheck
+dbSmallCP:
+	CMP $0x80, R12
+	BHS dbTwoByteCP
+	MOVB R12, (R3)
+	ADD $1, R3, R3
+	ADD $6, R2, R2
+	B dbUnicodeNextCheck
+dbTwoByteCP:
+	LSR $6, R12, R16
+	ADD $192, R16, R16
+	MOVB R16, (R3)
+	AND $0x3F, R12, R16
+	ADD $128, R16, R16
+	MOVB R16, 1(R3)
+	ADD $2, R3, R3
+	ADD $6, R2, R2
+	B dbUnicodeNextCheck
+dbSurrogate:
+	MOVD $0xDBFF, R16
+	CMP R16, R12
+	BHI dbBail
+	ADD $12, R2, R9
+	CMP R7, R9
+	BHI dbBail
+	MOVHU 6(R2), R8
+	CMP $0x755C, R8
+	BNE dbBail
+	MOVBU 8(R2), R8
+	MOVBU 9(R2), R9
+	MOVBU 10(R2), R10
+	MOVBU 11(R2), R11
+	MOVW (R4)(R8<<2), R16
+	MOVW (R13)(R9<<2), R9
+	MOVW (R14)(R10<<2), R10
+	MOVW (R15)(R11<<2), R11
+	ORR R9, R16, R16
+	ORR R11, R10, R10
+	ORR R10, R16, R16
+	SUB $0xDC00, R16, R17
+	CMP $0x3FF, R17
+	BHI dbBail
+	SUB $0xD800, R12, R12
+	LSL $10, R12, R12
+	ADD R17, R12, R12
+	MOVD $0x10000, R16
+	ADD R16, R12, R12
+	LSR $18, R12, R16
+	ADD $240, R16, R16
+	MOVB R16, (R3)
+	LSR $12, R12, R16
+	AND $0x3F, R16, R16
+	ADD $128, R16, R16
+	MOVB R16, 1(R3)
+	LSR $6, R12, R16
+	AND $0x3F, R16, R16
+	ADD $128, R16, R16
+	MOVB R16, 2(R3)
+	AND $0x3F, R12, R16
+	ADD $128, R16, R16
+	MOVB R16, 3(R3)
+	ADD $4, R3, R3
+	ADD $12, R2, R2
+	B dbUnicodeNextCheck
+dbUnicodeNextCheck:
+	// Adjacent \u escapes are common; decode them without returning
+	// to the generic byte dispatch.
+	ADD $6, R2, R9
+	CMP R7, R9
+	BHI dbAfterEscape
+	MOVHU (R2), R8
+	CMP $0x755C, R8
+	BEQ dbUnicodeLoop
+	B dbAfterEscape
+dbTrySimple:
+	ADD $1, R2, R9
+	CMP R7, R9
+	BHS dbBail
+	MOVBU 1(R2), R8
+	MOVBU (R5)(R8), R8
+	CBZ R8, dbBail
+	MOVB R8, (R3)
+	ADD $1, R3, R3
+	ADD $2, R2, R2
+	B dbLoop
+dbAfterEscape:
+	B dbScalarTop
+dbDone:
+	SUB R0, R3, R4
+	MOVD $0, R5
+	B dbRet
+dbBail:
+	MOVD $1, R5
+	MOVD $0, R4
+dbRet:
+	MOVD R4, ret+16(FP)
+	MOVD R5, ret1+24(FP)
+	RET

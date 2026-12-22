@@ -63,6 +63,18 @@ func (r RawString) String() string { return string(r) }
 type Value struct {
 	it    *iterator
 	start int
+	// depth is the C++ value_iterator depth: 1 for the document root and one
+	// more for each enclosing container. Zero means unknown.
+	depth int
+}
+
+// valueDepth returns the value's nesting depth, scanning the token list when
+// the handle was built without one.
+func (v Value) valueDepth() int {
+	if v.depth > 0 {
+		return v.depth
+	}
+	return v.CurrentDepth()
 }
 
 // Type returns the value type without parsing its contents.
@@ -93,6 +105,7 @@ func (v Value) Rewind() error {
 		return staticError(sjerr.CodeTape)
 	}
 	v.it.pos = v.start
+	v.it.depth = v.valueDepth()
 	return nil
 }
 
@@ -108,8 +121,23 @@ type Field struct {
 // Value returns the member value.
 func (f Field) Value() Value { return f.Val }
 
-// RawToken returns the raw key token including quotes. It borrows the document input.
-func (f Field) RawToken() []byte { return []byte(f.Key) }
+// RawToken returns the raw key token including quotes and the whitespace
+// between the key and its colon. It borrows the document input.
+func (f Field) RawToken() []byte {
+	it := f.Val.it
+	if it == nil {
+		return []byte(f.Key)
+	}
+	keyPos, colonPos := f.keyPos(), f.Val.start-1
+	if keyPos < 0 || colonPos < 0 || colonPos >= it.idxLen {
+		return []byte(f.Key)
+	}
+	start, end := it.at(keyPos), it.at(colonPos)
+	if start < 0 || end < start || end > it.n {
+		return []byte(f.Key)
+	}
+	return it.b[start:end]
+}
 
 // EscapedKey returns the raw key content without surrounding quotes.
 func (f Field) EscapedKey() string {
@@ -122,6 +150,16 @@ func (f Field) EscapedKey() string {
 // Object is an on-demand object cursor.
 type Object struct {
 	v Value
+	// locked marks a yielded field whose iterator step is still pending.
+	locked bool
+	// done marks an object whose iteration finished or failed.
+	done bool
+	// failed marks an errored field already delivered; the next call ends.
+	failed bool
+	// pos and pendingValue mirror the shared cursor for the fast separator
+	// path after a yielded field.
+	pos          int
+	pendingValue bool
 }
 
 // Value returns the object as a Value.
@@ -131,6 +169,18 @@ func (o Object) Value() Value { return o.v }
 type Array struct {
 	v   Value
 	pos int
+	// locked marks a yielded child whose iterator step is still pending.
+	locked bool
+	// done marks an array whose iteration finished or failed.
+	done bool
+	// started marks an array that yielded at least one element.
+	started bool
+	// checked marks an array whose pre-iteration guards ran.
+	checked bool
+	// skipGuard suppresses the pre-iteration guards for an At walk.
+	skipGuard bool
+	// noSafeCheck skips the one-time container safety scan during an At walk.
+	noSafeCheck bool
 }
 
 // Value returns the array as a Value.

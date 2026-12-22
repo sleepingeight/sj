@@ -253,10 +253,20 @@ func TrimJSONSpace(input []byte) []byte {
 // WhitespaceDelimited when a trailing incomplete document is dropped: it
 // counts bytes from the first dropped structural to the end of the input.
 type Parts struct {
-	Documents      [][]byte
+	Documents [][]byte
+	// Sources holds the C++ source() span for each document when it differs
+	// from the parse span (for example a trailing NUL is trimmed there).
+	Sources        [][]byte
 	Starts         []int
 	TruncatedBytes int
 	Indexes        []uint32
+	// Err is a stream error reported after ErrDoc documents.
+	Err    error
+	ErrDoc int
+	// ErrOffset is the input offset of the failing batch.
+	ErrOffset int
+	// FramingFailed reports invalid comma-delimited-array brackets.
+	FramingFailed bool
 }
 
 // DocRange locates one document's paired structural indexes in a
@@ -271,8 +281,9 @@ type DocRange struct {
 // Shared holds paired structural indexes retained by a stream. The
 // slices are recycled through the parser after the stream reaches EOF.
 type Shared struct {
-	Paired []uint32
-	Ranges []DocRange
+	Sources [][]byte
+	Paired  []uint32
+	Ranges  []DocRange
 	// Lazy chunked streams reuse these bounded chunk buffers.
 	ChunkIdx       []uint32
 	ChunkBraces    []uint64
@@ -867,6 +878,19 @@ func (m *Metadata) SetPart(raw []byte, failed bool) {
 // MarkFailed marks the stream metadata as failed.
 func (m *Metadata) MarkFailed() { m.failed = true }
 
+// SetFailedAt records a stream error at an input offset: Source then returns
+// the remaining input from that offset.
+func (m *Metadata) SetFailedAt(offset int) {
+	if offset < 0 {
+		offset = 0
+	}
+	if offset > len(m.input) {
+		offset = len(m.input)
+	}
+	m.part = m.input[offset:]
+	m.failed = true
+}
+
 // InputLen returns the content length of the stream input.
 func (m Metadata) InputLen() int { return len(m.input) }
 
@@ -958,4 +982,15 @@ func WhitespaceStructuralIndexes(input []byte, scratch []uint32) ([]uint32, int)
 func WhitespaceStructuralIndexesScalar(input []byte, scratch []uint32) ([]uint32, int) {
 	_, n := removeUTF8BOM(input, len(input))
 	return WhitespaceStructuralIndexesScalarMode(input, scratch, len(input)-n)
+}
+
+// IndexedFastPath reports whether the whole-input indexed container split is
+// exact for this stream configuration. It is used only when stage 1 sees the
+// whole input in one batch and every document is a complete container, so the
+// batch algorithm cannot truncate or error differently.
+func IndexedFastPath(format Format, batchSize, inputLen int) bool {
+	if format != WhitespaceDelimited && format != NewlineDelimited {
+		return false
+	}
+	return batchSize <= 0 || batchSize >= inputLen
 }

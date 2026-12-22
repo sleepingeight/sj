@@ -1,4 +1,4 @@
-//go:build arm64
+//go:build arm64 || amd64
 
 package stage1
 
@@ -37,7 +37,7 @@ func scanStreamBlockGo(
 	outside := ^insideBefore
 
 	if m.Backslashes&outside == 0 {
-		badControls := m.Controls & (insideBefore | ^m.Whitespace)
+		badControls := m.Controls & insideBefore
 		if badControls != 0 {
 			return 0, 0, 0, inString, escaped, prevScalar, false
 		}
@@ -88,16 +88,16 @@ func scanStreamBlockGo(
 			prevScalar = false
 			continue
 		}
-		switch {
-		case c == '"':
+		switch c {
+		case '"':
 			blockOut[written] = base + uint32(i)
 			written++
 			structuralMask |= uint64(1) << uint(i)
 			inString = true
 			prevScalar = false
-		case c == ' ' || c == '\t' || c == '\n' || c == '\r':
+		case ' ', '\t', '\n', '\r':
 			prevScalar = false
-		case c == '[' || c == ']' || c == '{' || c == '}' || c == ',' || c == ':':
+		case '[', ']', '{', '}', ',', ':':
 			blockOut[written] = base + uint32(i)
 			written++
 			structuralMask |= uint64(1) << uint(i)
@@ -105,8 +105,6 @@ func scanStreamBlockGo(
 				braceMask |= uint64(1) << uint(i)
 			}
 			prevScalar = false
-		case c < 0x20:
-			return 0, 0, 0, inString, escaped, prevScalar, false
 		default:
 			if !prevScalar {
 				blockOut[written] = base + uint32(i)

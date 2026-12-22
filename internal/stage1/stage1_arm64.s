@@ -803,10 +803,8 @@ tinyNotInString:
 	AND R4, R11, R11
 	MVN R11, R12
 	AND R4, R12, R12
-	// Reject bad control bytes.
-	MVN R7, R13
-	ORR R11, R13, R13
-	AND R9, R13, R13
+	// Reject control bytes inside strings.
+	AND R11, R9, R13
 	CBNZ R13, tinyFallback
 	// Scalar starts.
 	ORR R5, R7, R15
@@ -968,10 +966,8 @@ t32NotInString:
 	AND R4, R11, R11
 	MVN R11, R12
 	AND R4, R12, R12
-	// Reject bad control bytes.
-	MVN R7, R13
-	ORR R11, R13, R13
-	AND R9, R13, R13
+	// Reject control bytes inside strings.
+	AND R11, R9, R13
 	CBNZ R13, t32Fallback
 	// Scalar starts.
 	ORR R5, R7, R15
@@ -1146,10 +1142,8 @@ t16NotInString:
 	AND R4, R11, R11
 	MVN R11, R12
 	AND R4, R12, R12
-	// Reject bad control bytes.
-	MVN R7, R13
-	ORR R11, R13, R13
-	AND R9, R13, R13
+	// Reject control bytes inside strings.
+	AND R11, R9, R13
 	CBNZ R13, t16Fallback
 	// Scalar starts.
 	ORR R5, R7, R15
@@ -1283,10 +1277,10 @@ cbNextBlock:
 cbDone:
 	CBNZ R5, cbFail
 	MOVD $1, R12
-	MOVD R12, ret+32(FP)
+	MOVD R12, ok+32(FP)
 	RET
 cbFail:
-	MOVD ZR, ret+32(FP)
+	MOVD ZR, ok+32(FP)
 	RET
 
 // UTF-8 lookup4 constants shared with the fused clean-block validation path.

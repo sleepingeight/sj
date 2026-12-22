@@ -4,9 +4,8 @@ package minify
 
 import "github.com/sleepingeight/sj/internal/stage1"
 
-// computeMinifyMasks is the x86-64 classifier seam. The portable
-// implementation stays active until the tiered minify kernel commit replaces
-// it.
+// computeMinifyMasks is the x86-64 classifier seam used for short trailing
+// blocks; full blocks use the fused minify kernel.
 func computeMinifyMasks(block []byte) stage1.PackedBlockMasks {
-	return computeMinifyMasksPortable(block)
+	return stage1.ComputeBlockMasks(block)
 }

@@ -96,7 +96,12 @@ func Decode(v Value, out any) error {
 	if err := v.Validate(); err != nil {
 		return err
 	}
-	return decodeValidated(v, out)
+	// The reflection decoder walks tokens by position and does not keep the
+	// C++ cursor depth; restore it so the surrounding cursor stays consistent.
+	savedDepth := v.it.depth
+	err := decodeValidated(v, out)
+	v.it.depth = savedDepth
+	return err
 }
 
 func decodeValidated(v Value, out any) error {
@@ -320,6 +325,8 @@ func Get[T any](v Value) (T, error) {
 	if err := v.Validate(); err != nil {
 		return zero, err
 	}
+	savedDepth := v.it.depth
+	defer func() { v.it.depth = savedDepth }()
 	switch any((*T)(nil)).(type) {
 	case *bool:
 		var x bool

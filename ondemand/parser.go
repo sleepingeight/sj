@@ -27,6 +27,7 @@ type Parser struct {
 	capacity      int
 	maxCapacity   int
 	// MaxDepth limits nesting depth. A nonpositive value selects the default.
-	MaxDepth int
-	doc      documentState
+	MaxDepth   int
+	doc        documentState
+	padScratch [512]byte
 }

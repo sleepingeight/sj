@@ -15,7 +15,11 @@ func (e Element) AtPointer(ptr string) (Element, error) {
 	if ptr == "" {
 		return e, nil
 	}
-	if !pointer.WellFormed(ptr) {
+	if ptr[0] != '/' {
+		return Element{}, staticError(sjerr.CodeInvalidJSONPointer)
+	}
+	// Without escapes the pointer is well formed once it starts with '/'.
+	if strings.IndexByte(ptr, '~') >= 0 && !pointer.WellFormed(ptr) {
 		return Element{}, staticError(sjerr.CodeInvalidJSONPointer)
 	}
 	cur := e
@@ -43,7 +47,7 @@ func (e Element) AtPointer(ptr string) (Element, error) {
 			if seg == "-" {
 				return Element{}, staticError(sjerr.CodeIndexOutOfBounds)
 			}
-			idx, e2 := pointer.ParseArrayIndex(seg)
+			idx, e2 := pointer.ParseArrayToken(seg, more)
 			if e2 != nil {
 				return Element{}, publicError(e2)
 			}
@@ -85,7 +89,7 @@ func (e Element) AtPath(path string) (Element, error) {
 		}
 	}
 	cur := e
-	for _, seg := range segs {
+	for i, seg := range segs {
 		if seg.Wildcard {
 			return Element{}, staticError(sjerr.CodeInvalidJSONPointer)
 		}
@@ -104,9 +108,21 @@ func (e Element) AtPath(path string) (Element, error) {
 				return Element{}, staticError(sjerr.CodeIncorrectType)
 			}
 		case seg.IsIndex:
+			if seg.Index < 0 {
+				_, e2 := pointer.ParseArrayIndex(seg.Key)
+				return Element{}, publicError(e2)
+			}
 			cur, err = cur.At(seg.Index)
 		default:
-			cur, err = cur.Get(seg.Key)
+			if cur.Type() == TypeArray {
+				idx, e2 := pointer.ParseArrayToken(seg.Key, i+1 < len(segs))
+				if e2 != nil {
+					return Element{}, publicError(e2)
+				}
+				cur, err = cur.At(idx)
+			} else {
+				cur, err = cur.Get(seg.Key)
+			}
 		}
 		if err != nil {
 			return Element{}, err
@@ -136,7 +152,7 @@ func (e Element) ForEachAtPathWithWildcard(path string, fn func(Element) error) 
 			return false, fn(cur)
 		}
 		seg := segs[i]
-		if seg.Wildcard {
+		if seg.Wildcard || seg.Key == "*" {
 			switch cur.Type() {
 			case TypeObject:
 				obj, err := cur.Object()
@@ -174,8 +190,9 @@ func (e Element) ForEachAtPathWithWildcard(path string, fn func(Element) error) 
 					return true
 				})
 				return false, walkErr
+			default:
+				return true, nil
 			}
-			return true, staticError(sjerr.CodeIncorrectType)
 		}
 		var next Element
 		var err error

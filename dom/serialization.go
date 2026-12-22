@@ -171,10 +171,13 @@ func (e Element) MarshalJSON() ([]byte, error) {
 	return buf, err
 }
 
-// jsonSizeHint returns an upper-bound allocation hint for the element.
+// jsonSizeHint returns an allocation hint for the element. String bodies are
+// counted from their length prefixes rather than scanned for escapes; an
+// under-estimate only costs one growth during appendJSON.
 func (e Element) jsonSizeHint() int {
 	doc := e.doc
 	hint := 16
+	cells := 0
 	tape := doc.tape
 	nums := doc.nums
 	strs := doc.strs
@@ -184,6 +187,7 @@ func (e Element) jsonSizeHint() int {
 	for p := e.pos; p < len(tape); p++ {
 		cell := *(*uint64)(unsafe.Add(tapeBase, uintptr(p)*8))
 		t := uint8(cell >> tapeTagShift)
+		cells++
 		switch t {
 		case tagArrayStart, tagObjectStart:
 			depth++
@@ -193,7 +197,8 @@ func (e Element) jsonSizeHint() int {
 			hint++
 			depth--
 			if depth == 0 {
-				return hint
+				// One spare byte per cell absorbs escape expansion.
+				return hint + cells
 			}
 			continue
 		case tagFloat:
@@ -215,19 +220,19 @@ func (e Element) jsonSizeHint() int {
 		case tagString:
 			off := int(cell & tapePayloadMask)
 			l := int(binary.LittleEndian.Uint32(strs[off:]))
-			hint += jsonStringEncodedSize(strs[off+4:off+4+l]) + 1
+			hint += l + 3
 		case tagBigInt:
-			off := int(cell & tapePayloadMask)
-			l := int(binary.LittleEndian.Uint32(strs[off:]))
-			hint += l + 1
+			hint++
 		}
 		if depth == 0 {
-			return hint
+			return hint + cells
 		}
 	}
-	return hint
+	return hint + cells
 }
 
+// jsonStringEncodedSize returns the length of s after JSON string escaping,
+// including the surrounding quotes.
 func jsonStringEncodedSize(s []byte) int {
 	n := 2
 	i := 0
@@ -238,37 +243,37 @@ func jsonStringEncodedSize(s []byte) int {
 			continue
 		}
 		for end := i + 8; i < end; i++ {
-			c := s[i]
-			switch {
-			case c == '"' || c == '\\':
-				n += 2
-			case c < 0x20:
-				if c == '\b' || c == '\f' || c == '\n' || c == '\r' || c == '\t' {
-					n += 2
-				} else {
-					n += 6
-				}
-			default:
-				n++
-			}
+			n += encodedByteLen(s[i])
 		}
 	}
 	for ; i < len(s); i++ {
-		c := s[i]
-		switch {
-		case c == '"' || c == '\\':
-			n += 2
-		case c < 0x20:
-			if c == '\b' || c == '\f' || c == '\n' || c == '\r' || c == '\t' {
-				n += 2
-			} else {
-				n += 6
-			}
-		default:
-			n++
-		}
+		n += encodedByteLen(s[i])
 	}
 	return n
+}
+
+// growAmortized returns dst with room for need more bytes. It keeps 25%
+// growth so later appends in the same element reuse the buffer.
+func growAmortized(dst []byte, need int) []byte {
+	newCap := max(cap(dst)+cap(dst)/4, len(dst)+need)
+	grown := make([]byte, len(dst), newCap)
+	copy(grown, dst)
+	return grown
+}
+
+// encodedByteLen returns the escaped length of one string byte.
+func encodedByteLen(c byte) int {
+	switch {
+	case c == '"' || c == '\\':
+		return 2
+	case c < 0x20:
+		switch c {
+		case '\b', '\f', '\n', '\r', '\t':
+			return 2
+		}
+		return 6
+	}
+	return 1
 }
 
 // appendJSON appends the serialized element iteratively along the tape.
@@ -853,18 +858,26 @@ func appendJSONStringEscapedShort(dst []byte, s []byte) []byte {
 // switch.
 func appendJSONStringLong(dst []byte, s []byte) []byte {
 	n := len(s)
-	encoded := jsonStringEncodedSize(s)
-	if cap(dst)-len(dst) < encoded {
-		dst = number.GrowBytes(dst, encoded)
+	// Reserve room for the raw bytes plus quotes. Escape expansion is rare
+	// and appends through the normal growth path.
+	if cap(dst)-len(dst) < n+2 {
+		dst = number.GrowBytes(dst, n+2)
 	}
 	m := len(dst)
-	dst = dst[:m+n+2]
 	base := unsafe.Pointer(unsafe.SliceData(dst))
 	*(*byte)(unsafe.Add(base, m)) = '"'
 	dst = dst[:m+1]
 	low := 0
+	reserved := false
 	for len(s) >= 16 {
-		k := sjstrings.EscapePlainRun(s, dst[len(dst):cap(dst)])
+		room := cap(dst) - len(dst)
+		if room < 16 {
+			// Reserve the worst case for the rest so this string grows once.
+			dst = growAmortized(dst, 6*len(s)+2)
+			room = cap(dst) - len(dst)
+		}
+		run := min(len(s), room)
+		k := sjstrings.EscapePlainRun(s[:run], dst[len(dst):len(dst)+run])
 		dst = dst[:len(dst)+k]
 		s = s[k:]
 		if k >= 4 {
@@ -877,6 +890,14 @@ func appendJSONStringLong(dst []byte, s []byte) []byte {
 		}
 		if k > 0 {
 			continue
+		}
+		if !reserved && cap(dst)-len(dst) < 6*len(s)+2 {
+			// An escape starts here. When the worst case does not fit,
+			// reserve the exact remaining size so later appends stay put.
+			if need := jsonStringEncodedSize(s); cap(dst)-len(dst) < need {
+				dst = growAmortized(dst, need)
+			}
+			reserved = true
 		}
 		c := s[0]
 		switch c {
@@ -1160,6 +1181,8 @@ func appendPlainShortArray(dst []byte, values []string, p, extra int) ([]byte, b
 // appendPlainLongArray writes an array of plain strings, each longer than
 // 32 bytes, into the capacity reserved by appendJSONStringArray. An escape
 // makes it return false and the caller uses the general writer.
+//
+//nolint:unused // used by the amd64 and fallback long-array seams.
 func appendPlainLongArray(dst []byte, values []string, p int) ([]byte, bool) {
 	base := unsafe.Pointer(unsafe.SliceData(dst))
 	*(*byte)(unsafe.Add(base, p)) = '['

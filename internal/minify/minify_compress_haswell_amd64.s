@@ -1,0 +1,346 @@
+//go:build amd64
+
+#include "textflag.h"
+
+// Haswell (AVX2) minify compress kernels. Classification uses 32-byte
+// VPCMPEQB/VPSHUFB/VPMOVMSKB lanes. Compression uses the simdjson
+// thintable_epi8 two-lane packing algorithm with 32-byte chunks.
+
+// func minifyCompress64Haswell(dst []byte, src []byte, drop uint64) uintptr
+TEXT ·minifyCompress64Haswell(SB), NOSPLIT, $0-64
+	MOVQ dst+0(FP), DI
+	MOVQ src+24(FP), SI
+	MOVQ drop+48(FP), DX
+	VMOVDQU (SI), Y0
+	VMOVDQU 32(SI), Y1
+	VMOVDQU ·minifyAdd8Y(SB), Y11
+	LEAQ ·minifyThinTable(SB), R8
+	LEAQ ·minifyCombineTable(SB), R9
+	XORQ R13, R13
+
+	// Chunk 0 (bytes 0..31).
+	MOVL DX, AX
+	SHRQ $32, DX
+	MOVQ AX, BX
+	ANDL $0xff, BX
+	VMOVQ (R8)(BX*8), X2
+	MOVQ AX, CX
+	SHRQ $8, CX
+	ANDL $0xff, CX
+	VPINSRQ $1, (R8)(CX*8), X2, X2
+	MOVQ AX, R15
+	SHRQ $16, R15
+	ANDL $0xff, R15
+	VMOVQ (R8)(R15*8), X3
+	MOVQ AX, CX
+	SHRQ $24, CX
+	VPINSRQ $1, (R8)(CX*8), X3, X3
+	VINSERTI128 $1, X3, Y2, Y2
+	VPADDB Y11, Y2, Y2
+	VPSHUFB Y2, Y0, Y4
+	POPCNTQ BX, BX
+	SHLQ $4, BX
+	VMOVDQU (R9)(BX*1), X5
+	POPCNTQ R15, R15
+	SHLQ $4, R15
+	VINSERTI128 $1, (R9)(R15*1), Y5, Y5
+	VPSHUFB Y5, Y4, Y6
+	VMOVDQU X6, (DI)
+	VEXTRACTI128 $1, Y6, X7
+	MOVQ AX, R15
+	ANDL $0xffff, R15
+	POPCNTQ R15, R15
+	MOVQ $16, BX
+	SUBQ R15, BX
+	VMOVDQU X7, (DI)(BX*1)
+	POPCNTQ AX, AX
+	MOVQ $32, R15
+	SUBQ AX, R15
+	ADDQ R15, DI
+	ADDQ R15, R13
+
+	// Chunk 1 (bytes 32..63).
+	MOVL DX, AX
+	MOVQ AX, BX
+	ANDL $0xff, BX
+	VMOVQ (R8)(BX*8), X2
+	MOVQ AX, CX
+	SHRQ $8, CX
+	ANDL $0xff, CX
+	VPINSRQ $1, (R8)(CX*8), X2, X2
+	MOVQ AX, R15
+	SHRQ $16, R15
+	ANDL $0xff, R15
+	VMOVQ (R8)(R15*8), X3
+	MOVQ AX, CX
+	SHRQ $24, CX
+	VPINSRQ $1, (R8)(CX*8), X3, X3
+	VINSERTI128 $1, X3, Y2, Y2
+	VPADDB Y11, Y2, Y2
+	VPSHUFB Y2, Y1, Y4
+	POPCNTQ BX, BX
+	SHLQ $4, BX
+	VMOVDQU (R9)(BX*1), X5
+	POPCNTQ R15, R15
+	SHLQ $4, R15
+	VINSERTI128 $1, (R9)(R15*1), Y5, Y5
+	VPSHUFB Y5, Y4, Y6
+	VMOVDQU X6, (DI)
+	VEXTRACTI128 $1, Y6, X7
+	MOVQ AX, R15
+	ANDL $0xffff, R15
+	POPCNTQ R15, R15
+	MOVQ $16, BX
+	SUBQ R15, BX
+	VMOVDQU X7, (DI)(BX*1)
+	POPCNTQ AX, AX
+	MOVQ $32, R15
+	SUBQ AX, R15
+	ADDQ R15, R13
+
+	VZEROUPPER
+	MOVQ R13, ret+56(FP)
+	RET
+
+// func minifyBlocks64Haswell(src *byte, dst *byte, blocks uintptr, state uintptr) (written uintptr, newState uintptr)
+TEXT ·minifyBlocks64Haswell(SB), NOSPLIT, $0-48
+	MOVQ src+0(FP), SI
+	MOVQ dst+8(FP), DI
+	MOVQ blocks+16(FP), R12
+	MOVQ state+24(FP), AX
+	MOVQ AX, R10
+	ANDQ $1, R10
+	NEGQ R10
+	SHRQ $1, AX
+	ANDQ $1, AX
+	MOVQ AX, R11
+	XORQ R13, R13
+	TESTQ R12, R12
+	JZ hwBlocksReturn
+	VMOVDQU ·minifyQuoteY(SB), Y8
+	VMOVDQU ·minifyBackslashY(SB), Y9
+	VMOVDQU ·minifyWSY(SB), Y10
+	VMOVDQU ·minifyAdd8Y(SB), Y11
+	VMOVDQU ·minifyOnesX(SB), X13
+	LEAQ ·minifyPopOffset(SB), R14
+
+hwBlocksLoop:
+	VMOVDQU 32(SI), Y1
+	VMOVDQU (SI), Y0
+
+	// Classify the high 32-byte lane then the low lane so the packed
+	// masks land in bit order.
+	VPCMPEQB Y8, Y1, Y2
+	VPMOVMSKB Y2, R15
+	VPCMPEQB Y8, Y0, Y2
+	VPMOVMSKB Y2, AX
+	SHLQ $32, R15
+	ORQ R15, AX
+	VPCMPEQB Y9, Y1, Y2
+	VPMOVMSKB Y2, R15
+	VPCMPEQB Y9, Y0, Y2
+	VPMOVMSKB Y2, BX
+	SHLQ $32, R15
+	ORQ R15, BX
+	VPSHUFB Y1, Y10, Y2
+	VPCMPEQB Y2, Y1, Y3
+	VPMOVMSKB Y3, R15
+	VPSHUFB Y0, Y10, Y2
+	VPCMPEQB Y2, Y0, Y3
+	VPMOVMSKB Y3, CX
+	SHLQ $32, R15
+	ORQ R15, CX
+
+	// Escape handling and real-quote mask.
+	TESTQ BX, BX
+	JZ hwNoBackslash
+	MOVQ R11, R15
+	MOVQ BX, DX
+	MOVQ R15, R8
+	NOTQ R8
+	ANDQ R8, DX
+	MOVQ DX, R8
+	SHLQ $1, R8
+	MOVQ $0xaaaaaaaaaaaaaaaa, R9
+	ORQ R9, R8
+	SUBQ DX, R8
+	XORQ R9, R8
+	MOVQ R8, R9
+	ANDQ BX, R9
+	SHRQ $63, R9
+	ORQ R15, BX
+	XORQ R8, BX
+	NOTQ BX
+	ANDQ BX, AX
+	MOVQ R9, R11
+	JMP hwQuotes
+hwNoBackslash:
+	MOVQ R11, R15
+	NOTQ R15
+	ANDQ R15, AX
+	XORQ R11, R11
+
+hwQuotes:
+	TESTQ AX, AX
+	JZ hwNoQuotes
+	VMOVQ AX, X12
+	PCLMULQDQ $0, X13, X12
+	VMOVQ X12, DX
+	XORQ R10, DX
+	MOVQ DX, R10
+	SARQ $63, R10
+	XORQ AX, DX
+	NOTQ DX
+	ANDQ CX, DX
+	JMP hwDrop
+hwNoQuotes:
+	MOVQ R10, R8
+	NOTQ R8
+	MOVQ CX, DX
+	ANDQ R8, DX
+
+hwDrop:
+	TESTQ DX, DX
+	JZ hwStoreAll
+	CMPQ DX, $-1
+	JE hwNext
+	LEAQ ·minifyThinTable(SB), R8
+	LEAQ ·minifyCombineTable(SB), R9
+
+	// Chunk 0 (bytes 0..31).
+	MOVL DX, AX
+	SHRQ $32, DX
+	MOVQ AX, BX
+	ANDL $0xff, BX
+	VMOVQ (R8)(BX*8), X2
+	MOVQ AX, CX
+	SHRQ $8, CX
+	ANDL $0xff, CX
+	VPINSRQ $1, (R8)(CX*8), X2, X2
+	MOVQ AX, R15
+	SHRQ $16, R15
+	ANDL $0xff, R15
+	VMOVQ (R8)(R15*8), X3
+	MOVQ AX, CX
+	SHRQ $24, CX
+	VPINSRQ $1, (R8)(CX*8), X3, X3
+	VINSERTI128 $1, X3, Y2, Y2
+	VPADDB Y11, Y2, Y2
+	VPSHUFB Y2, Y0, Y4
+	MOVBLZX (R14)(BX*1), BX
+	VMOVDQU (R9)(BX*1), X5
+	MOVBLZX (R14)(R15*1), R15
+	VINSERTI128 $1, (R9)(R15*1), Y5, Y5
+	VPSHUFB Y5, Y4, Y6
+	VMOVDQU X6, (DI)
+	VEXTRACTI128 $1, Y6, X7
+	MOVQ AX, R15
+	ANDL $0xffff, R15
+	POPCNTQ R15, R15
+	MOVQ $16, BX
+	SUBQ R15, BX
+	VMOVDQU X7, (DI)(BX*1)
+	POPCNTQ AX, AX
+	MOVQ $32, R15
+	SUBQ AX, R15
+	ADDQ R15, DI
+	ADDQ R15, R13
+
+	// Chunk 1 (bytes 32..63).
+	MOVL DX, AX
+	MOVQ AX, BX
+	ANDL $0xff, BX
+	VMOVQ (R8)(BX*8), X2
+	MOVQ AX, CX
+	SHRQ $8, CX
+	ANDL $0xff, CX
+	VPINSRQ $1, (R8)(CX*8), X2, X2
+	MOVQ AX, R15
+	SHRQ $16, R15
+	ANDL $0xff, R15
+	VMOVQ (R8)(R15*8), X3
+	MOVQ AX, CX
+	SHRQ $24, CX
+	VPINSRQ $1, (R8)(CX*8), X3, X3
+	VINSERTI128 $1, X3, Y2, Y2
+	VPADDB Y11, Y2, Y2
+	VPSHUFB Y2, Y1, Y4
+	MOVBLZX (R14)(BX*1), BX
+	VMOVDQU (R9)(BX*1), X5
+	MOVBLZX (R14)(R15*1), R15
+	VINSERTI128 $1, (R9)(R15*1), Y5, Y5
+	VPSHUFB Y5, Y4, Y6
+	VMOVDQU X6, (DI)
+	VEXTRACTI128 $1, Y6, X7
+	MOVQ AX, R15
+	ANDL $0xffff, R15
+	POPCNTQ R15, R15
+	MOVQ $16, BX
+	SUBQ R15, BX
+	VMOVDQU X7, (DI)(BX*1)
+	POPCNTQ AX, AX
+	MOVQ $32, R15
+	SUBQ AX, R15
+	ADDQ R15, DI
+	ADDQ R15, R13
+	JMP hwNext
+
+hwStoreAll:
+	VMOVDQU Y0, (DI)
+	VMOVDQU Y1, 32(DI)
+	ADDQ $64, DI
+	ADDQ $64, R13
+
+hwNext:
+	ADDQ $64, SI
+	SUBQ $1, R12
+	JNZ hwBlocksLoop
+
+hwBlocksReturn:
+	VZEROUPPER
+	MOVQ R13, written+32(FP)
+	MOVQ R10, AX
+	ANDQ $1, AX
+	MOVQ R11, BX
+	SHLQ $1, BX
+	ORQ BX, AX
+	MOVQ AX, newState+40(FP)
+	RET
+
+DATA ·minifyOnesX+0(SB)/8, $0xffffffffffffffff
+DATA ·minifyOnesX+8(SB)/8, $0xffffffffffffffff
+GLOBL ·minifyOnesX(SB), RODATA|NOPTR, $16
+
+DATA ·minifyPopOffset+0(SB)/8, $0x3020201020101000
+DATA ·minifyPopOffset+8(SB)/8, $0x4030302030202010
+DATA ·minifyPopOffset+16(SB)/8, $0x4030302030202010
+DATA ·minifyPopOffset+24(SB)/8, $0x5040403040303020
+DATA ·minifyPopOffset+32(SB)/8, $0x4030302030202010
+DATA ·minifyPopOffset+40(SB)/8, $0x5040403040303020
+DATA ·minifyPopOffset+48(SB)/8, $0x5040403040303020
+DATA ·minifyPopOffset+56(SB)/8, $0x6050504050404030
+DATA ·minifyPopOffset+64(SB)/8, $0x4030302030202010
+DATA ·minifyPopOffset+72(SB)/8, $0x5040403040303020
+DATA ·minifyPopOffset+80(SB)/8, $0x5040403040303020
+DATA ·minifyPopOffset+88(SB)/8, $0x6050504050404030
+DATA ·minifyPopOffset+96(SB)/8, $0x5040403040303020
+DATA ·minifyPopOffset+104(SB)/8, $0x6050504050404030
+DATA ·minifyPopOffset+112(SB)/8, $0x6050504050404030
+DATA ·minifyPopOffset+120(SB)/8, $0x7060605060505040
+DATA ·minifyPopOffset+128(SB)/8, $0x4030302030202010
+DATA ·minifyPopOffset+136(SB)/8, $0x5040403040303020
+DATA ·minifyPopOffset+144(SB)/8, $0x5040403040303020
+DATA ·minifyPopOffset+152(SB)/8, $0x6050504050404030
+DATA ·minifyPopOffset+160(SB)/8, $0x5040403040303020
+DATA ·minifyPopOffset+168(SB)/8, $0x6050504050404030
+DATA ·minifyPopOffset+176(SB)/8, $0x6050504050404030
+DATA ·minifyPopOffset+184(SB)/8, $0x7060605060505040
+DATA ·minifyPopOffset+192(SB)/8, $0x5040403040303020
+DATA ·minifyPopOffset+200(SB)/8, $0x6050504050404030
+DATA ·minifyPopOffset+208(SB)/8, $0x6050504050404030
+DATA ·minifyPopOffset+216(SB)/8, $0x7060605060505040
+DATA ·minifyPopOffset+224(SB)/8, $0x6050504050404030
+DATA ·minifyPopOffset+232(SB)/8, $0x7060605060505040
+DATA ·minifyPopOffset+240(SB)/8, $0x7060605060505040
+DATA ·minifyPopOffset+248(SB)/8, $0x8070706070606050
+GLOBL ·minifyPopOffset(SB), RODATA|NOPTR, $256

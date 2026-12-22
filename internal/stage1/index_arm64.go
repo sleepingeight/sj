@@ -18,21 +18,25 @@ func scanCleanBlocks64ARM(
 	braceOut *uint64,
 ) (consumed, written, newState uintptr)
 
-func scanIndexesWithBackslash(
+func scanIndexesWithBackslashState(
 	b []byte,
 	n int,
 	indexes []uint32,
-) ([]uint32, bool, error) {
+	st *scanState,
+) ([]uint32, error) {
 	if n <= 0 {
-		return scanIndexesWithBackslashPortable(b, n, indexes)
+		return scanIndexesWithBackslashPortableState(b, n, indexes, st)
 	}
-	return scanIndexesWithBackslashFast(b, n, indexes)
+	idx, _, err := scanIndexesWithBackslashFast(b, n, indexes, st)
+	return idx, err
 }
 
 func archScanCleanBlocks(
 	b []byte,
 	dst []uint32,
 	blocks, state, base int,
+	vstate *uint64,
+	braceOut *uint64,
 ) (int, int, int) {
 	if blocks <= 0 || len(dst) < blocks*64 || len(b) < base+blocks*64 {
 		return 0, 0, state
@@ -43,8 +47,8 @@ func archScanCleanBlocks(
 		uintptr(blocks),
 		uintptr(state),
 		uintptr(base),
-		nil,
-		nil,
+		vstate,
+		braceOut,
 	)
 	return int(consumed), int(written), int(nextState)
 }
@@ -54,12 +58,19 @@ func archScanPaddedBlocks(
 	n, blocks int,
 	dst []uint32,
 	state, base int,
+	vstate *uint64,
+	padScratch *[512]byte,
+	braceOut *uint64,
 ) (int, int, int) {
 	if blocks <= 0 || blocks > 8 || n < 0 || n > 512 || n > len(src) ||
 		len(dst) < blocks*64 {
 		return 0, 0, state
 	}
-	var padded [512]byte
+	var local [512]byte
+	padded := &local
+	if padScratch != nil {
+		padded = padScratch
+	}
 	copy(padded[:n], src[:n])
 	const spaces = uint64(0x2020202020202020)
 	end := blocks * 64
@@ -76,8 +87,8 @@ func archScanPaddedBlocks(
 		uintptr(blocks),
 		uintptr(state),
 		uintptr(base),
-		nil,
-		nil,
+		vstate,
+		braceOut,
 	)
 	return int(consumed), int(written), int(nextState)
 }
@@ -87,6 +98,8 @@ func archScanPaddedTail(
 	n int,
 	dst []uint32,
 	state, base int,
+	vstate *uint64,
+	braceOut *uint64,
 ) (int, int, int) {
 	if n <= 0 || n >= 64 || n > len(src) || len(dst) < 64 {
 		return 0, 0, state
@@ -102,8 +115,8 @@ func archScanPaddedTail(
 		1,
 		uintptr(state),
 		uintptr(base),
-		nil,
-		nil,
+		vstate,
+		braceOut,
 	)
 	return int(consumed), int(written), int(nextState)
 }

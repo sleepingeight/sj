@@ -109,3 +109,33 @@ func WellFormed(ptr string) bool {
 	}
 	return true
 }
+
+// ParseArrayToken parses one array-index token from a JSON Pointer or JSONPath
+// segment. A terminal "-" reports CodeIndexOutOfBounds; a non-digit reports
+// CodeIncorrectType; a leading zero reports CodeInvalidJSONPointer; overflow
+// reports CodeIndexOutOfBounds.
+func ParseArrayToken(seg string, more bool) (int, error) {
+	if seg == "" {
+		return 0, sjerr.Static(sjerr.CodeInvalidJSONPointer)
+	}
+	if seg == "-" && !more {
+		return 0, sjerr.Static(sjerr.CodeIndexOutOfBounds)
+	}
+	const maxInt = int(^uint(0) >> 1)
+	value := 0
+	for i := range len(seg) {
+		c := seg[i]
+		if c < '0' || c > '9' {
+			return 0, sjerr.Static(sjerr.CodeIncorrectType)
+		}
+		if i > 0 && seg[0] == '0' {
+			return 0, sjerr.Static(sjerr.CodeInvalidJSONPointer)
+		}
+		d := int(c - '0')
+		if value > (maxInt-d)/10 {
+			return 0, sjerr.Static(sjerr.CodeIndexOutOfBounds)
+		}
+		value = value*10 + d
+	}
+	return value, nil
+}

@@ -258,70 +258,116 @@ func (it *iterator) setObjectPosition(start int, cursor objectCursor) {
 	it.cache[0] = objectCursorSlot{key: key, pos: uint32(cursor.pos)}
 }
 
-func (it *iterator) cursorAfterValue(pos int) objectCursor {
-	count := it.idxLen
-	c := it.byteAt(pos)
-	if c != '"' && c != '{' && c != '[' {
-		return objectCursor{pos: pos + 1}
+// noteObjectEndIfValueEndsAtBrace records the container end when a matched
+// scalar or complete string value is the last member of the object.
+func (it *iterator) noteObjectEndIfValueEndsAtBrace(start, valPos int) {
+	c := it.byteAt(valPos)
+	var next int
+	switch c {
+	case '{', '[':
+		return
+	case '"':
+		next = valPos + 2
+	default:
+		next = valPos + 1
 	}
-	if c == '"' && pos+1 < count {
-		return objectCursor{pos: pos + 2}
+	if next < it.idxLen && it.byteAt(next) == '}' {
+		it.noteContainerEnd(start, next+1)
 	}
-	return objectCursor{pos: pos, pendingValue: true}
 }
 
-func (it *iterator) settleObjectCursor(start int, cursor objectCursor) (int, bool, error) {
-	if !cursor.pendingValue {
-		return cursor.pos, false, nil
+// pendingEnd returns the token position just past the value starting at child.
+func (it *iterator) pendingEnd(child int) (int, error) {
+	if it.lastEndKey != 0 && it.lastEndKey == uint32(child+1) {
+		return int(it.lastEndPos), nil
 	}
-	v := Value{it: it, start: start}
-	end, err := v.skipValue(cursor.pos)
+	switch it.byteAt(child) {
+	case '{', '[':
+		return it.skipContainer(child)
+	case '"':
+		return child + 2, nil
+	}
+	return child + 1, nil
+}
+
+// resumeChild continues a pending child: when the shared cursor is inside it
+// it resumes with skip_partial so structural errors surface, and otherwise it
+// skips the value from its start.
+func (it *iterator) resumeChild(parentDepth, child int) error {
+	if child == it.pendingChild && it.pendingDone {
+		it.pendingChild = -1
+		it.depth = parentDepth
+		return nil
+	}
+	end, err := it.pendingEnd(child)
 	if err != nil {
-		return 0, false, err
+		return err
 	}
-	it.setObjectPosition(start, objectCursor{pos: end})
-	return end, true, nil
+	if it.pos <= child || it.pos >= end {
+		it.pos = child
+		it.depth = parentDepth + 1
+		return it.skipValueAt(parentDepth)
+	}
+	return it.skipPartialAt(parentDepth)
 }
 
 // Reset moves the cursor to the first member.
-func (o Object) Reset() error {
-	if o.v.it == nil || o.v.start >= o.v.it.idxLen || o.v.it.byteAt(o.v.start) != '{' {
+func (o *Object) Reset() error {
+	it := o.v.it
+	if it == nil || o.v.start >= it.idxLen || it.byteAt(o.v.start) != '{' {
 		return staticError(sjerr.CodeIncorrectType)
 	}
-	if o.v.start+1 >= o.v.it.idxLen {
-		return errAt(sjerr.CodeIncompleteArrayOrObject, int64(o.v.it.n))
+	if o.locked {
+		return staticError(sjerr.CodeOutOfOrderIteration)
 	}
-	o.v.it.setObjectPosition(o.v.start, objectCursor{pos: o.v.start + 1})
+	if it.err != sjerr.CodeOK {
+		return errAt(it.err, it.errOff)
+	}
+	o.done = false
+	it.setObjectPosition(o.v.start, objectCursor{pos: o.v.start + 1})
+	it.pos = o.v.start + 1
+	it.depth = o.v.valueDepth()
 	return nil
 }
 
 // Object returns the value as an Object cursor.
 func (v Value) Object() (Object, error) {
-	if v.it == nil || uint(v.start) >= uint(v.it.idxLen) {
+	it := v.it
+	if it == nil || uint(v.start) >= uint(it.idxLen) {
 		return Object{}, staticError(sjerr.CodeIncorrectType)
 	}
-	if v.it.byteAt(v.start) != '{' {
+	if it.byteAt(v.start) != '{' {
 		return Object{}, staticError(sjerr.CodeIncorrectType)
 	}
-	if v.start+1 >= v.it.idxLen {
-		return Object{}, errAt(sjerr.CodeIncompleteArrayOrObject, int64(v.it.n))
+	if v.start+1 >= it.idxLen {
+		return Object{}, errAt(sjerr.CodeIncompleteArrayOrObject, int64(it.n))
+	}
+	// C++ start_container consumes the opening brace only at the start.
+	if it.pos == v.start {
+		it.pos = it.step(v.start)
+		it.depth = v.valueDepth()
+		// C++ started_object rejects a first token that is not a key or '}'.
+		// The root handle reports it from Next, as the Go stream API adapts
+		// the C++ result wrapper.
+		if v.start != 0 {
+			if c := it.byteAt(it.pos); c != '"' && c != '}' {
+				it.abandon()
+				return Object{}, it.setError(sjerr.CodeTape, int64(it.at(it.pos)))
+			}
+		}
 	}
 	return Object{v: v}, nil
 }
 
-// findMemberFrom scans members starting at pos, optionally stopping before
-// stop. It returns the matched value position, the next cursor position,
-// whether a match was found, and any parse error.
-func (v Value) findMemberFrom(pos int, key string, stop int) (int, int, bool, error) {
-	it := v.it
-	count := it.idxLen
-	p := pos
-	if p < count && it.byteAt(p) == ',' {
-		p++
-	}
+// scanObjectFields scans members from p for key, stopping before stop when it
+// is nonnegative. It returns the matched value position, the position where
+// the scan stopped, and whether the key matched.
+func (o Object) scanObjectFields(p int, key string, stop int) (int, int, bool, error) {
+	it := o.v.it
+	d := o.v.valueDepth()
 	for {
-		if p >= count {
-			return -1, p, false, errAt(sjerr.CodeIncompleteArrayOrObject, int64(it.n))
+		if p >= it.idxLen {
+			return -1, p, false, it.setError(sjerr.CodeIncompleteArrayOrObject, int64(it.n))
 		}
 		off := it.at(p)
 		c := it.b[off]
@@ -329,44 +375,44 @@ func (v Value) findMemberFrom(pos int, key string, stop int) (int, int, bool, er
 			if c == '}' {
 				return -1, p, false, nil
 			}
-			return -1, p, false, errAt(sjerr.CodeTape, int64(off))
+			return -1, p, false, it.setError(sjerr.CodeTape, int64(off))
 		}
-		if p+1 >= count || p+2 >= count || p+3 >= count {
-			return -1, p, false, errAt(sjerr.CodeIncompleteArrayOrObject, int64(it.n))
+		if p+2 >= it.idxLen {
+			return -1, p, false, it.setError(sjerr.CodeIncompleteArrayOrObject, int64(it.n))
 		}
-		rawStart := off + 1
-		rawEnd := it.at(p + 1)
-		if rawStart > rawEnd || rawEnd > it.n {
-			return -1, p, false, errAt(sjerr.CodeTape, int64(off))
+		keyEnd := it.at(p + 1)
+		if keyEnd < off+1 || keyEnd > it.n {
+			return -1, p, false, it.setError(sjerr.CodeTape, int64(off))
 		}
-		colonOff := it.at(p + 2)
-		if it.b[colonOff] != ':' {
-			return -1, p, false, errAt(sjerr.CodeTape, int64(off))
+		if colon := it.at(p + 2); it.b[colon] != ':' {
+			return -1, p, false, it.setError(sjerr.CodeTape, int64(off))
 		}
 		valPos := p + 3
-		if rawEnd-rawStart == len(key) &&
-			equalBytes(it.b[rawStart:rawEnd], key) {
+		if valPos >= it.idxLen {
+			return -1, p, false, it.setError(sjerr.CodeIncompleteArrayOrObject, int64(it.n))
+		}
+		it.pos = valPos
+		it.depth = d + 1
+		if keyEnd-off-1 == len(key) && equalBytes(it.b[off+1:keyEnd], key) {
+			it.pendingChild = valPos
+			it.pendingDone = false
 			return valPos, valPos, true, nil
 		}
-		end, err := v.skipValue(valPos)
+		if err := it.skipValueAt(d); err != nil {
+			it.depth = 0
+			return -1, p, false, err
+		}
+		if stop >= 0 && it.pos == stop {
+			return -1, it.pos, false, nil
+		}
+		has, err := it.hasNextField(d)
 		if err != nil {
 			return -1, p, false, err
 		}
-		if stop >= 0 && end == stop {
-			return -1, end, false, nil
+		if !has {
+			return -1, it.pos, false, nil
 		}
-		p = end
-		if p >= count {
-			return -1, p, false, errAt(sjerr.CodeIncompleteArrayOrObject, int64(it.n))
-		}
-		switch it.byteAt(p) {
-		case ',':
-			p++
-		case '}':
-			return -1, p, false, nil
-		default:
-			return -1, p, false, errAt(sjerr.CodeTape, int64(it.at(p)))
-		}
+		p = it.pos
 	}
 }
 
@@ -382,12 +428,6 @@ func equalBytes(b []byte, key string) bool {
 	return true
 }
 
-func (it *iterator) noteObjectEndIfAtBrace(start, pos int) {
-	if pos >= 0 && pos < it.idxLen && it.byteAt(pos) == '}' {
-		it.noteContainerEnd(start, pos+1)
-	}
-}
-
 // FindField searches forward from the current object cursor. Keys are compared
 // in their raw JSON form without unescaping.
 func (o Object) FindField(key string) (Value, error) {
@@ -395,33 +435,54 @@ func (o Object) FindField(key string) (Value, error) {
 	if it == nil || o.v.start >= it.idxLen || it.byteAt(o.v.start) != '{' {
 		return Value{}, staticError(sjerr.CodeIncorrectType)
 	}
-	if o.v.start+1 >= it.idxLen {
-		return Value{}, errAt(sjerr.CodeIncompleteArrayOrObject, int64(it.n))
+	if o.locked {
+		return Value{}, staticError(sjerr.CodeOutOfOrderIteration)
 	}
-	start := o.v.start + 1
+	if it.err != sjerr.CodeOK {
+		return Value{}, errAt(it.err, it.errOff)
+	}
+	d := o.v.valueDepth()
+	p := o.v.start + 1
 	if cursor, ok := it.lookupObjectCursor(o.v.start); ok {
-		var err error
-		start, _, err = it.settleObjectCursor(o.v.start, cursor)
-		if err != nil {
-			return Value{}, err
+		p = cursor.pos
+		if cursor.pendingValue {
+			if err := it.resumeChild(d, cursor.pos); err != nil {
+				it.abandon()
+				return Value{}, err
+			}
+			has, err := it.hasNextField(d)
+			if err != nil {
+				it.abandon()
+				return Value{}, err
+			}
+			if !has {
+				it.setObjectPosition(o.v.start, objectCursor{pos: it.pos})
+				return Value{}, staticError(sjerr.CodeNoSuchField)
+			}
+			p = it.pos
 		}
 	}
-	pos, next, found, err := o.v.findMemberFrom(start, key, -1)
-	if err != nil {
-		return Value{}, err
-	}
-	cursor := objectCursor{pos: next}
-	if found {
-		cursor = it.cursorAfterValue(pos)
-	}
-	it.setObjectPosition(o.v.start, cursor)
-	if !cursor.pendingValue {
-		it.noteObjectEndIfAtBrace(o.v.start, cursor.pos)
-	}
-	if !found {
+	if p >= it.idxLen {
+		if it.allowIncomplete {
+			return Value{}, it.setError(sjerr.CodeIncompleteArrayOrObject, int64(it.n))
+		}
 		return Value{}, staticError(sjerr.CodeNoSuchField)
 	}
-	return Value{it: it, start: pos}, nil
+	if c := it.byteAt(p); c == '}' || c == ']' || c == ',' {
+		return Value{}, staticError(sjerr.CodeNoSuchField)
+	}
+	valPos, next, found, err := o.scanObjectFields(p, key, -1)
+	if err != nil {
+		it.abandon()
+		return Value{}, err
+	}
+	if found {
+		it.setObjectPosition(o.v.start, objectCursor{pos: valPos, pendingValue: true})
+		it.noteObjectEndIfValueEndsAtBrace(o.v.start, valPos)
+		return Value{it: it, start: valPos, depth: d + 1}, nil
+	}
+	it.setObjectPosition(o.v.start, objectCursor{pos: next})
+	return Value{}, staticError(sjerr.CodeNoSuchField)
 }
 
 // Find is an order-insensitive lookup.
@@ -434,124 +495,217 @@ func (o Object) FindFieldUnordered(key string) (Value, error) {
 	if it == nil || o.v.start >= it.idxLen || it.byteAt(o.v.start) != '{' {
 		return Value{}, staticError(sjerr.CodeIncorrectType)
 	}
-	if o.v.start+1 >= it.idxLen {
-		return Value{}, errAt(sjerr.CodeIncompleteArrayOrObject, int64(it.n))
+	if o.locked {
+		return Value{}, staticError(sjerr.CodeOutOfOrderIteration)
 	}
-	start := o.v.start + 1
-	skipped := false
+	if it.err != sjerr.CodeOK {
+		return Value{}, errAt(it.err, it.errOff)
+	}
+	d := o.v.valueDepth()
+	p := it.pos
+	atFirst := p == o.v.start+1
 	if cursor, ok := it.lookupObjectCursor(o.v.start); ok {
-		var err error
-		start, skipped, err = it.settleObjectCursor(o.v.start, cursor)
-		if err != nil {
-			return Value{}, err
+		p = cursor.pos
+		atFirst = p == o.v.start+1 && !cursor.pendingValue
+		if cursor.pendingValue {
+			if err := it.resumeChild(d, cursor.pos); err != nil {
+				it.abandon()
+				return Value{}, err
+			}
+			has, err := it.hasNextField(d)
+			if err != nil {
+				it.abandon()
+				return Value{}, err
+			}
+			p = it.pos
+			atFirst = false
+			if !has {
+				p = o.v.start + 1
+				atFirst = true
+			}
 		}
 	}
-	pos, next, found, err := o.v.findMemberFrom(start, key, -1)
+	closed := p >= it.idxLen || it.byteAt(p) == '}' ||
+		it.byteAt(p) == ']' || it.byteAt(p) == ','
+	if !atFirst && closed {
+		// Past the end: C++ resets the object before searching again.
+		p = o.v.start + 1
+		atFirst = true
+	}
+	it.pos = p
+	it.depth = d
+	searchStart := p
+	valPos, next, found, err := o.scanObjectFields(p, key, -1)
 	if err != nil {
-		if skipped {
-			it.setObjectPosition(o.v.start, objectCursor{pos: start})
-		}
+		it.abandon()
 		return Value{}, err
 	}
-	if !found && start != o.v.start+1 {
-		pos, next, found, err = o.v.findMemberFrom(o.v.start+1, key, start)
+	if found {
+		it.setObjectPosition(o.v.start, objectCursor{pos: valPos, pendingValue: true})
+		it.noteObjectEndIfValueEndsAtBrace(o.v.start, valPos)
+		return Value{it: it, start: valPos, depth: d + 1}, nil
+	}
+	// Wrap around: scan from the start of the object to where this pass began.
+	if !atFirst && searchStart > o.v.start+1 {
+		it.pos = o.v.start + 1
+		it.depth = d
+		valPos, next, found, err = o.scanObjectFields(o.v.start+1, key, searchStart)
 		if err != nil {
-			if skipped {
-				it.setObjectPosition(o.v.start, objectCursor{pos: start})
-			}
+			it.abandon()
 			return Value{}, err
 		}
 	}
-	cursor := objectCursor{pos: next}
 	if found {
-		cursor = it.cursorAfterValue(pos)
+		it.setObjectPosition(o.v.start, objectCursor{pos: valPos, pendingValue: true})
+		it.noteObjectEndIfValueEndsAtBrace(o.v.start, valPos)
+		return Value{it: it, start: valPos, depth: d + 1}, nil
 	}
-	it.setObjectPosition(o.v.start, cursor)
-	if !cursor.pendingValue {
-		it.noteObjectEndIfAtBrace(o.v.start, cursor.pos)
-	}
-	if !found {
-		return Value{}, staticError(sjerr.CodeNoSuchField)
-	}
-	return Value{it: it, start: pos}, nil
+	it.setObjectPosition(o.v.start, objectCursor{pos: next})
+	return Value{}, staticError(sjerr.CodeNoSuchField)
 }
 
 // Next returns the next member and advances the object cursor.
-func (o Object) Next() (Field, bool, error) {
+func (o *Object) Next() (Field, bool, error) {
 	it := o.v.it
 	if it == nil || o.v.start >= it.idxLen || it.byteAt(o.v.start) != '{' {
 		return Field{}, false, staticError(sjerr.CodeIncorrectType)
 	}
-	if o.v.start+1 >= it.idxLen {
-		return Field{}, false, errAt(sjerr.CodeIncompleteArrayOrObject, int64(it.n))
+	d := o.v.valueDepth()
+	if o.failed {
+		o.failed = false
+		return Field{}, false, nil
 	}
-	p := o.v.start + 1
-	if cursor, ok := it.lookupObjectCursor(o.v.start); ok {
-		var err error
-		p, _, err = it.settleObjectCursor(o.v.start, cursor)
-		if err != nil {
+	if o.done {
+		return Field{}, false, staticError(sjerr.CodeOutOfOrderIteration)
+	}
+	if o.v.start == 0 {
+		if err := it.checkRootObject(); err != nil {
+			o.done = true
 			return Field{}, false, err
 		}
 	}
-	count := it.idxLen
-	if p >= count {
-		return Field{}, false, errAt(sjerr.CodeIncompleteArrayOrObject, int64(it.n))
+	if it.err != sjerr.CodeOK {
+		it.abandon()
+		o.done = true
+		return Field{}, false, errAt(it.err, it.errOff)
+	}
+	p := it.pos
+	afterComma := false
+	fast := false
+	if o.locked && o.pendingValue && it.pendingChild == o.pos &&
+		it.pendingDone && it.err == sjerr.CodeOK && it.pos < it.idxLen {
+		switch it.byteAt(it.pos) {
+		case ',':
+			p = it.step(it.pos)
+			afterComma = true
+			fast = true
+		case '}':
+			p = it.pos
+			fast = true
+		}
+	}
+	if fast {
+		o.pendingValue = false
+		o.locked = false
+	} else if cursor, ok := it.lookupObjectCursor(o.v.start); ok {
+		p = cursor.pos
+		if cursor.pendingValue {
+			o.locked = false
+			if err := it.resumeChild(d, cursor.pos); err != nil {
+				o.done = true
+				it.abandon()
+				return Field{}, false, err
+			}
+			has, err := it.hasNextField(d)
+			if err != nil {
+				o.done = true
+				it.abandon()
+				return Field{}, false, err
+			}
+			if !has {
+				o.done = true
+				it.setObjectPosition(o.v.start, objectCursor{pos: it.pos})
+				return Field{}, false, nil
+			}
+			p = it.pos
+			afterComma = true
+		}
+	}
+	if p >= it.idxLen {
+		o.done = true
+		o.locked = false
+		return Field{}, false, it.setError(sjerr.CodeIncompleteArrayOrObject, int64(it.n))
 	}
 	off := it.at(p)
 	c := it.b[off]
-	if c == ',' {
-		p++
-		if p >= count {
-			it.setObjectPosition(o.v.start, objectCursor{pos: p})
-			return Field{}, false, errAt(sjerr.CodeTape, int64(it.at(p)))
-		}
-		off = it.at(p)
-		c = it.b[off]
-		if c == '}' {
-			it.setObjectPosition(o.v.start, objectCursor{pos: p})
-			it.noteContainerEnd(o.v.start, p+1)
-			return Field{}, false, nil
-		}
-	}
 	if c == '}' {
-		it.setObjectPosition(o.v.start, objectCursor{pos: p})
+		if afterComma {
+			// A comma must be followed by a key.
+			o.done = true
+			o.locked = false
+			it.abandon()
+			return Field{}, false, it.setError(sjerr.CodeTape, int64(off))
+		}
+		o.done = true
+		o.locked = false
+		it.pos = it.step(p)
+		it.setObjectPosition(o.v.start, objectCursor{pos: it.pos})
 		it.noteContainerEnd(o.v.start, p+1)
 		return Field{}, false, nil
 	}
 	if c != '"' {
-		it.setObjectPosition(o.v.start, objectCursor{pos: p})
-		return Field{}, false, errAt(sjerr.CodeTape, int64(off))
+		o.done = true
+		return Field{}, false, it.setError(sjerr.CodeTape, int64(off))
 	}
-	valPos := p + 3
-	if valPos >= count {
-		it.setObjectPosition(o.v.start, objectCursor{pos: p})
-		return Field{}, false, errAt(sjerr.CodeIncompleteArrayOrObject, int64(it.n))
-	}
-	if p+1 >= count || p+2 >= count {
-		it.setObjectPosition(o.v.start, objectCursor{pos: p})
-		return Field{}, false, errAt(sjerr.CodeIncompleteArrayOrObject, int64(it.n))
+	if p+2 >= it.idxLen {
+		o.done = true
+		return Field{}, false, it.setError(sjerr.CodeIncompleteArrayOrObject, int64(it.n))
 	}
 	keyEnd := it.at(p+1) + 1
 	if keyEnd > it.n || off >= keyEnd {
-		return Field{}, false, errAt(sjerr.CodeTape, int64(off))
+		o.done = true
+		return Field{}, false, it.setError(sjerr.CodeTape, int64(off))
 	}
 	colonOff := it.at(p + 2)
 	if it.b[colonOff] != ':' {
-		it.setObjectPosition(o.v.start, objectCursor{pos: p})
-		return Field{}, false, errAt(sjerr.CodeTape, int64(off))
+		// C++ yields the errored field once: the key is set and the field's
+		// accessors report the error. Go keeps that shape so UnescapedKey
+		// returns the error that ended iteration.
+		o.done = true
+		o.locked = false
+		o.failed = true
+		it.abandon()
+		_ = it.setError(sjerr.CodeTape, int64(off))
+		return Field{
+			Key: RawString(it.b[off : it.at(p+1)+1]),
+			Val: Value{it: it, start: p + 2, depth: d + 1},
+		}, true, nil
 	}
-	it.setObjectPosition(o.v.start, it.cursorAfterValue(valPos))
+	valPos := p + 3
+	if valPos >= it.idxLen {
+		o.done = true
+		return Field{}, false, it.setError(sjerr.CodeIncompleteArrayOrObject, int64(it.n))
+	}
+	it.pos = valPos
+	it.depth = d + 1
+	it.pendingChild = valPos
+	it.pendingDone = false
+	o.locked = true
+	o.pos = valPos
+	o.pendingValue = true
+	it.setObjectPosition(o.v.start, objectCursor{pos: valPos, pendingValue: true})
 	raw := RawString(it.b[off:keyEnd])
-	return Field{Key: raw, Val: Value{it: it, start: valPos}}, true, nil
+	return Field{Key: raw, Val: Value{it: it, start: valPos, depth: d + 1}}, true, nil
 }
 
 // Range iterates members in order. Returning false from fn stops iteration.
 func (o Object) Range(fn func(Field) bool) error {
-	if err := o.Reset(); err != nil {
+	oo := o
+	if err := oo.Reset(); err != nil {
 		return err
 	}
 	for {
-		f, ok, err := o.Next()
+		f, ok, err := oo.Next()
 		if err != nil {
 			return err
 		}
@@ -590,17 +744,23 @@ func (o Object) CountFields() (int, error) {
 	if it == nil || o.v.start >= it.idxLen || it.byteAt(o.v.start) != '{' {
 		return 0, staticError(sjerr.CodeIncorrectType)
 	}
+	if o.locked {
+		return 0, staticError(sjerr.CodeOutOfOrderIteration)
+	}
+	if o.v.start == 0 {
+		if err := it.checkRootObject(); err != nil {
+			return 0, err
+		}
+	}
 	if o.v.start+1 >= it.idxLen {
-		it.markDead()
-		return 0, errAt(sjerr.CodeIncompleteArrayOrObject, int64(it.n))
+		return 0, it.dead(sjerr.CodeIncompleteArrayOrObject, int64(it.n))
 	}
 	count := it.idxLen
 	p := o.v.start + 1
 	n := 0
 	for {
 		if p >= count {
-			it.markDead()
-			return 0, errAt(sjerr.CodeIncompleteArrayOrObject, int64(it.n))
+			return 0, it.dead(sjerr.CodeIncompleteArrayOrObject, int64(it.n))
 		}
 		c := it.byteAt(p)
 		if c == '}' {
@@ -608,21 +768,17 @@ func (o Object) CountFields() (int, error) {
 			return n, nil
 		}
 		if c != '"' {
-			it.markDead()
-			return 0, errAt(sjerr.CodeTape, int64(it.at(p)))
+			return 0, it.dead(sjerr.CodeTape, int64(it.at(p)))
 		}
 		if p+1 >= count || p+2 >= count {
-			it.markDead()
-			return 0, errAt(sjerr.CodeIncompleteArrayOrObject, int64(it.n))
+			return 0, it.dead(sjerr.CodeIncompleteArrayOrObject, int64(it.n))
 		}
 		if it.byteAt(p+2) != ':' {
-			it.markDead()
-			return 0, errAt(sjerr.CodeTape, int64(it.at(p)))
+			return 0, it.dead(sjerr.CodeTape, int64(it.at(p)))
 		}
 		p += 3
 		if p >= count {
-			it.markDead()
-			return 0, errAt(sjerr.CodeIncompleteArrayOrObject, int64(it.n))
+			return 0, it.dead(sjerr.CodeIncompleteArrayOrObject, int64(it.n))
 		}
 		cv := it.byteAt(p)
 		switch cv {
@@ -632,21 +788,19 @@ func (o Object) CountFields() (int, error) {
 			}
 			p += 2
 		case '{', '[':
-			end, err := (Value{it: it, start: p}).skipValue(p)
+			end, err := (Value{it: it, start: p, depth: o.v.valueDepth() + 1}).skipValue(p)
 			if err != nil {
 				return 0, err
 			}
 			p = end
 		case '}', ']', ',', ':':
-			it.markDead()
-			return 0, errAt(sjerr.CodeTape, int64(it.at(p)))
+			return 0, it.dead(sjerr.CodeTape, int64(it.at(p)))
 		default:
 			p++
 		}
 		n++
 		if p >= count {
-			it.markDead()
-			return 0, errAt(sjerr.CodeIncompleteArrayOrObject, int64(it.n))
+			return 0, it.dead(sjerr.CodeIncompleteArrayOrObject, int64(it.n))
 		}
 		switch it.byteAt(p) {
 		case ',':
@@ -655,8 +809,7 @@ func (o Object) CountFields() (int, error) {
 			it.noteContainerEnd(o.v.start, p+1)
 			return n, nil
 		default:
-			it.markDead()
-			return 0, errAt(sjerr.CodeTape, int64(it.at(p)))
+			return 0, it.dead(sjerr.CodeTape, int64(it.at(p)))
 		}
 	}
 }

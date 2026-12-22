@@ -209,7 +209,7 @@ func (bd *domBuilder) buildValue() error {
 	}
 	base := int(bd.base)
 	if bd.pos >= bd.idxLen {
-		return errAt(sjerr.CodeIncompleteArrayOrObject, int64(bd.n))
+		return errAt(sjerr.CodeTape, int64(bd.n))
 	}
 	start := int(idx[bd.pos]) - base
 	c := b[start]
@@ -225,7 +225,7 @@ func (bd *domBuilder) buildValue() error {
 		afterComma := false
 		for {
 			if bd.pos >= bd.idxLen {
-				return errAt(sjerr.CodeIncompleteArrayOrObject, int64(bd.n))
+				return errAt(sjerr.CodeTape, int64(bd.n))
 			}
 			o := b[int(idx[bd.pos])-base]
 			if o == '}' {
@@ -299,7 +299,7 @@ func (bd *domBuilder) buildValue() error {
 				bd.emit(tagString, uint64(off))
 			}
 			if bd.pos >= bd.idxLen {
-				return errAt(sjerr.CodeIncompleteArrayOrObject, int64(bd.n))
+				return errAt(sjerr.CodeTape, int64(bd.n))
 			}
 			// The colon structural must follow the key.
 			if b[int(idx[bd.pos])-base] != ':' {
@@ -307,7 +307,7 @@ func (bd *domBuilder) buildValue() error {
 			}
 			bd.pos++
 			if bd.pos >= bd.idxLen {
-				return errAt(sjerr.CodeIncompleteArrayOrObject, int64(bd.n))
+				return errAt(sjerr.CodeTape, int64(bd.n))
 			}
 			vstart := int(idx[bd.pos]) - base
 			switch vc := b[vstart]; {
@@ -395,7 +395,7 @@ func (bd *domBuilder) buildValue() error {
 		afterComma := false
 		for {
 			if bd.pos >= bd.idxLen {
-				return errAt(sjerr.CodeIncompleteArrayOrObject, int64(bd.n))
+				return errAt(sjerr.CodeTape, int64(bd.n))
 			}
 			if b[int(idx[bd.pos])-base] == ']' {
 				if afterComma {

@@ -226,17 +226,40 @@ func (s *asmSession) finish(p *Parser, b []byte) (Element, bool, error) {
 		ts := int(escs[e3+1])
 		te := int(escs[e3+2])
 		cellOff := int(tapeRes[cellIdx] & tapePayloadMask)
-		decoded, err := sjstrings.UnescapeString(
-			b, ts, te, strsRes[:cellOff+4],
-		)
+		// The emitter already copied the raw escaped body into the arena.
+		// Decode it in place when the escapes are simple or BMP \u runs;
+		// otherwise append the general decode and patch the tape cell.
+		if cellOff+4 <= len(strsRes) {
+			rawLen := int(binary.LittleEndian.Uint32(strsRes[cellOff:]))
+			if cellOff+4+rawLen <= len(strsRes) {
+				raw := strsRes[cellOff+4 : cellOff+4+rawLen]
+				if n, ok := sjstrings.DecodeBodyInPlace(raw); ok {
+					binary.LittleEndian.PutUint32(strsRes[cellOff:], uint32(n))
+					strsRes[cellOff+4+n] = 0
+					continue
+				}
+				if n, ok := sjstrings.DecodeSimpleEscapesFast(b, ts, te, raw); ok {
+					binary.LittleEndian.PutUint32(strsRes[cellOff:], uint32(n))
+					strsRes[cellOff+4+n] = 0
+					continue
+				}
+			}
+		}
+		off := len(strsRes)
+		strsRes = append(strsRes, 0, 0, 0, 0)
+		var err error
+		strsRes, err = sjstrings.UnescapeString(b, ts, te, strsRes)
 		if err != nil {
 			return Element{}, true, publicError(err)
 		}
-		decodedLen := len(decoded) - (cellOff + 4)
-		binary.LittleEndian.PutUint32(strsRes[cellOff:], uint32(decodedLen))
-		strsRes[cellOff+4+decodedLen] = 0
+		l := len(strsRes) - off - 4
+		binary.LittleEndian.PutUint32(strsRes[off:], uint32(l))
+		strsRes = append(strsRes, 0)
+		tapeRes[cellIdx] = tapeRes[cellIdx]&^tapePayloadMask | uint64(off)
 	}
-	p.doc.setStorage(tapeRes, numsRes, strsRes)
+	if !p.doc.setStorageReuse(tapeRes, numsRes, strsRes) {
+		p.doc.setStorage(tapeRes, numsRes, strsRes)
+	}
 	return Element{doc: &p.doc, pos: 0}, true, nil
 }
 
