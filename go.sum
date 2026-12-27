@@ -1,0 +1,4 @@
+github.com/probelabs/json-fuzz v0.0.0-20260727121124-c2be8ae4dfee h1:7X2egxrA8BZb+W5KXWBjVotZfqn5DE2kG3cStYLYEG8=
+github.com/probelabs/json-fuzz v0.0.0-20260727121124-c2be8ae4dfee/go.mod h1:V0H8DY08jdD9VT6g2dQdkP/O6230gM8WlFxPL+FYrxg=
+pgregory.net/rapid v1.3.0 h1:vBvO0VSqti75J1jjYqpgPNBLKMd1+gxa9fYo7vk/Exc=
+pgregory.net/rapid v1.3.0/go.mod h1:dPlE4OBBxgXPqkP79flB6sJL1dx5azpI7HQ9MY9Z7uk=
