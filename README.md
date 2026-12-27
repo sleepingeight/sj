@@ -10,6 +10,17 @@ libraries that contain hand-written assembly. Import it and your code does not
 change. It has the same API, the same output and the same error types as
 `encoding/json`.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/bench-overall-dark.svg">
+  <img alt="jsonbench geomean ns/op relative to encoding/json" src="docs/img/bench-overall.svg">
+</picture>
+
+| | ns/op | allocations | |
+|---|---:|---:|---|
+| **sj** | **0.32x** | **0.19x** | pure Go |
+| SonicJSON | 0.58x | 1.90x | assembly |
+| `encoding/json` | 1.00x | 1.00x | baseline |
+
 ## Install and use
 
 ```sh
@@ -41,11 +52,6 @@ Measurements use the `jsonbench` harness on an Apple M5 Pro with Go 1.27.4,
 `encoding/json` over 324 cells: 6 datasets x Concrete, Interface and RawValue
 x Marshal and Unmarshal. A lower ratio is faster. The full method and the
 per-cell numbers are in [RESULTS.md](RESULTS.md).
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/img/bench-overall-dark.svg">
-  <img alt="jsonbench geomean ns/op relative to encoding/json" src="docs/img/bench-overall.svg">
-</picture>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/bench-streaming-dark.svg">
