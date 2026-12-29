@@ -3,6 +3,7 @@ package json_test
 import (
 	"bytes"
 	"encoding"
+	stdjson "encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -200,8 +201,8 @@ func TestMarshalFastStringsNoHTMLEscape(t *testing.T) {
 		t.Fatalf("decoded values differ:\nslow=%#v\nfast=%#v", slowVal, fastVal)
 	}
 
-	// Both Marshal and MarshalFast copy invalid UTF-8 bytes in strings raw.
-	// Only the HTML-sensitive bytes differ.
+	// Marshal replaces invalid UTF-8 in strings with U+FFFD, the same as
+	// encoding/json. MarshalFast copies the invalid bytes raw and escapes less.
 	rawBad := []byte{0xff, '<'}
 	invalid := string(rawBad)
 	bad := struct {
@@ -215,7 +216,8 @@ func TestMarshalFastStringsNoHTMLEscape(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Contains(slowBad, []byte{0xff}) || !bytes.Contains(slowBad, []byte(`\u003c`)) {
+	if bytes.Contains(slowBad, []byte{0xff}) || !bytes.Contains(slowBad, []byte("\uFFFD")) ||
+		!bytes.Contains(slowBad, []byte(`\u003c`)) {
 		t.Fatalf("Marshal invalid byte output = %q", slowBad)
 	}
 	if !bytes.Contains(fastBad, []byte{0xff, '<'}) || bytes.Contains(fastBad, []byte(`\u003c`)) {
@@ -541,62 +543,86 @@ func TestEncoderSetSortMapKeys(t *testing.T) {
 
 func TestUnmarshalFastAcceptsInvalidUTF8(t *testing.T) {
 	invalid := string([]byte{0xff})
+	repl := string([]byte{0xef, 0xbf, 0xbd})
 	long := "\"" + invalid + strings.Repeat("a", 100) + "\""
 	cases := []struct {
-		name string
-		data string
-		tgt  any
-		want any
+		name     string
+		data     string
+		tgt      any
+		fastWant any
+		slowWant any
 	}{
-		{"rootShort", "\"" + invalid + "\"", new(string), invalid},
-		{"rootWithSpace", "  \"" + invalid + "\"  ", new(string), invalid},
-		{"rootLong", long, new(string), invalid + strings.Repeat("a", 100)},
-		{"rootEscaped", "\"a\xff\\n\"", new(string), "a\xff\n"},
+		{"rootShort", "\"" + invalid + "\"", new(string), invalid, repl},
+		{"rootWithSpace", "  \"" + invalid + "\"  ", new(string), invalid, repl},
+		{
+			"rootLong", long, new(string),
+			invalid + strings.Repeat("a", 100), repl + strings.Repeat("a", 100),
+		},
+		{"rootEscaped", "\"a\xff\\n\"", new(string), "a\xff\n", "a" + repl + "\n"},
 		{
 			"objectValue",
 			`{"k":"` + invalid + `"}`,
 			new(map[string]string),
 			map[string]string{"k": invalid},
+			map[string]string{"k": repl},
 		},
-		{"objectKey", `{"` + invalid + `":1}`, new(map[string]int), map[string]int{invalid: 1}},
-		{"arrayValue", `["` + invalid + `"]`, new([]string), []string{invalid}},
-		{"nested", `{"a":["` + invalid + `"]}`, new(any), map[string]any{"a": []any{invalid}}},
-		{"anyRoot", "\"" + invalid + "\"", new(any), invalid},
+		{
+			"objectKey", `{"` + invalid + `":1}`, new(map[string]int),
+			map[string]int{invalid: 1}, map[string]int{repl: 1},
+		},
+		{"arrayValue", `["` + invalid + `"]`, new([]string), []string{invalid}, []string{repl}},
+		{"nested", `{"a":["` + invalid + `"]}`, new(any), map[string]any{"a": []any{invalid}},
+			map[string]any{"a": []any{repl}}},
+		{"anyRoot", "\"" + invalid + "\"", new(any), invalid, repl},
 		{"allBadSequences", `["` + string([]byte{0xed, 0xa0, 0x80}) + `"]`,
-			new([]string), []string{string([]byte{0xed, 0xa0, 0x80})}},
+			new([]string), []string{string([]byte{0xed, 0xa0, 0x80})},
+			[]string{repl + repl + repl}},
 		{"withValidUTF8", `["日` + string([]byte{0xd1}) + `"]`,
-			new([]string), []string{"日" + string([]byte{0xd1})}},
+			new([]string), []string{"日" + string([]byte{0xd1})},
+			[]string{"日" + repl}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			data := []byte(tc.data)
-			if sjjson.Valid(data) {
-				t.Fatalf("Valid(%q) = true, want false", data)
+			if !sjjson.Valid(data) {
+				t.Fatalf("Valid(%q) = false, want true", data)
 			}
 			slowVal := reflect.New(reflect.TypeOf(tc.tgt).Elem()).Interface()
-			if err := sjjson.Unmarshal(data, slowVal); err == nil {
-				t.Fatalf("Unmarshal(%q) succeeded, want error", data)
+			if err := sjjson.Unmarshal(data, slowVal); err != nil {
+				t.Fatalf("Unmarshal(%q) err = %v", data, err)
+			}
+			if got := reflect.ValueOf(slowVal).
+				Elem().
+				Interface(); !reflect.DeepEqual(
+				got,
+				tc.slowWant,
+			) {
+				t.Fatalf("Unmarshal = %#v, want %#v", got, tc.slowWant)
 			}
 			target := reflect.New(reflect.TypeOf(tc.tgt).Elem()).Interface()
 			if err := sjjson.UnmarshalFast(data, target); err != nil {
 				t.Fatalf("UnmarshalFast(%q) err = %v", data, err)
 			}
 			got := reflect.ValueOf(target).Elem().Interface()
-			if !reflect.DeepEqual(got, tc.want) {
-				t.Fatalf("UnmarshalFast = %#v, want %#v", got, tc.want)
+			if !reflect.DeepEqual(got, tc.fastWant) {
+				t.Fatalf("UnmarshalFast = %#v, want %#v", got, tc.fastWant)
 			}
 
-			// RawMessage keeps the value token bytes verbatim in fast mode.
-			var raw sjjson.RawMessage
-			if err := sjjson.UnmarshalFast(data, &raw); err != nil {
-				t.Fatalf("UnmarshalFast RawMessage err = %v", err)
-			}
-			if want := bytes.TrimSpace(data); !bytes.Equal(raw, want) {
-				t.Fatalf("RawMessage = %q, want %q", raw, want)
-			}
-			var rawSlow sjjson.RawMessage
-			if err := sjjson.Unmarshal(data, &rawSlow); err == nil {
-				t.Fatalf("Unmarshal RawMessage(%q) succeeded, want error", data)
+			// RawMessage keeps the value token bytes verbatim in both modes.
+			for _, mode := range []struct {
+				name string
+				dec  func([]byte, any) error
+			}{
+				{"slow", sjjson.Unmarshal},
+				{"fast", sjjson.UnmarshalFast},
+			} {
+				var raw sjjson.RawMessage
+				if err := mode.dec(data, &raw); err != nil {
+					t.Fatalf("%s RawMessage err = %v", mode.name, err)
+				}
+				if want := bytes.TrimSpace(data); !bytes.Equal(raw, want) {
+					t.Fatalf("%s RawMessage = %q, want %q", mode.name, raw, want)
+				}
 			}
 		})
 	}
@@ -609,7 +635,6 @@ func TestUnmarshalFastRejectsMalformedGrammar(t *testing.T) {
 		`{"a" 1}`,
 		`[1,]`,
 		`{"a":"` + string([]byte{0xff}),
-		`{"a":"` + string([]byte{0xff}) + `"`,
 		`["` + string([]byte{0xff}) + `"`,
 		`["` + string([]byte{0xff}) + `"]x`,
 		`["` + string([]byte{0xff}) + "\n" + `"]`,
@@ -777,27 +802,37 @@ func TestUnmarshalFastRFC8259JSONTestSuite(t *testing.T) {
 		case 'n':
 			nRejected++
 			if fastAnyErr == nil || fastRawErr == nil {
+				// The only n_ files that either mode accepts hold invalid UTF-8
+				// inside a string. encoding/json accepts them too: it replaces the
+				// bytes with U+FFFD in decoded strings and keeps raw bytes verbatim.
 				if !fastInvalidUTF8RFC[tc.name] {
 					t.Errorf("%s: UnmarshalFast accepted non-exception n_ file", tc.name)
 				}
-				if slowAnyErr == nil || slowRawErr == nil {
-					t.Errorf("%s: Unmarshal accepted n_ exception", tc.name)
+				if slowAnyErr != nil || slowRawErr != nil {
+					t.Errorf("%s: Unmarshal rejected invalid-UTF-8 n_ file: any=%v raw=%v",
+						tc.name, slowAnyErr, slowRawErr)
 				}
 				if fastAnyErr != nil || fastRawErr != nil {
 					t.Errorf("%s: UnmarshalFast partial acceptance: any=%v raw=%v",
 						tc.name, fastAnyErr, fastRawErr)
 				}
-				if sjjson.Valid(data) {
-					t.Errorf("%s: Valid = true for invalid UTF-8", tc.name)
+				if !sjjson.Valid(data) || !stdjson.Valid(data) {
+					t.Errorf("%s: Valid = false for invalid UTF-8 string content", tc.name)
 				}
-				if !bytes.Equal(fastRaw, data) {
-					t.Errorf("%s: RawMessage = %q, want %q", tc.name, fastRaw, data)
+				if !bytes.Equal(fastRaw, data) || !bytes.Equal(slowRaw, data) {
+					t.Errorf(
+						"%s: RawMessage slow=%q fast=%q, want %q",
+						tc.name,
+						slowRaw,
+						fastRaw,
+						data,
+					)
 				}
 				continue
 			}
 			if fastInvalidUTF8RFC[tc.name] {
 				t.Errorf(
-					"%s: UnmarshalFast rejected documented invalid-UTF-8 exception: any=%v raw=%v",
+					"%s: UnmarshalFast rejected invalid-UTF-8 n_ file: any=%v raw=%v",
 					tc.name,
 					fastAnyErr,
 					fastRawErr,
@@ -946,7 +981,7 @@ func TestMarshalFastTypedMaps(t *testing.T) {
 	}
 }
 
-func TestUnmarshalAfterUnmarshalFastStillValidatesUTF8(t *testing.T) {
+func TestUnmarshalAfterUnmarshalFastReplacesUTF8(t *testing.T) {
 	bad := []byte("\"\xff\"")
 	var fast string
 	if err := sjjson.UnmarshalFast(bad, &fast); err != nil {
@@ -955,14 +990,15 @@ func TestUnmarshalAfterUnmarshalFastStillValidatesUTF8(t *testing.T) {
 	if fast != string([]byte{0xff}) {
 		t.Fatalf("UnmarshalFast string = %q", fast)
 	}
+	repl := string([]byte{0xef, 0xbf, 0xbd})
 	for range 4 {
 		var slow string
-		if err := sjjson.Unmarshal(bad, &slow); err == nil {
-			t.Fatalf("Unmarshal accepted invalid UTF-8 after UnmarshalFast: %q", slow)
+		if err := sjjson.Unmarshal(bad, &slow); err != nil || slow != repl {
+			t.Fatalf("Unmarshal after UnmarshalFast = %q, %v; want U+FFFD", slow, err)
 		}
 		var raw sjjson.RawMessage
-		if err := sjjson.Unmarshal(bad, &raw); err == nil && len(raw) > 0 && raw[0] == '"' {
-			t.Fatal("Unmarshal accepted invalid UTF-8 raw string after UnmarshalFast")
+		if err := sjjson.Unmarshal(bad, &raw); err != nil || !bytes.Equal(raw, bad) {
+			t.Fatalf("Unmarshal RawMessage after UnmarshalFast = %q, %v", raw, err)
 		}
 	}
 }

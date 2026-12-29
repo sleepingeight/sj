@@ -86,20 +86,17 @@ func checkScanIndexesRun(
 	}
 	switch {
 	case wantErr == nil:
+		if err != nil {
+			t.Fatalf("scan failed: %v for %q", err, input)
+		}
 		if !strictValid {
-			if err == nil {
-				t.Fatalf("invalid UTF-8 accepted for %q (cap=%d)",
+			if res.UTF8OK {
+				t.Fatalf("UTF8OK=true for invalid UTF-8 %q (cap=%d)",
 					input, cap(indexes))
 			}
-			if sj.CodeOf(err) != sj.CodeUTF8 || res.UTF8OK {
-				t.Fatalf("error=%v UTF8OK=%v for invalid UTF-8 %q (cap=%d)",
-					err, res.UTF8OK, input, cap(indexes))
-			}
-			checkIndexOrder(t, input, idx, false)
+			checkIndexOrder(t, input, idx, true)
+			checkFuzzScanIndexes(t, input, idx, want)
 			return
-		}
-		if err != nil {
-			t.Fatalf("valid UTF-8 input failed: %v for %q", err, input)
 		}
 		if !res.UTF8OK {
 			t.Fatalf("UTF8OK=false on success for %q", input)
@@ -110,23 +107,18 @@ func checkScanIndexesRun(
 		checkIndexOrder(t, input, idx, true)
 		checkFuzzScanIndexes(t, input, idx, want)
 	case sj.CodeOf(wantErr) == sj.CodeUnclosedString:
-		if !validOrPartialTail {
-			if err == nil || sj.CodeOf(err) != sj.CodeUTF8 || res.UTF8OK {
-				t.Fatalf("unclosed invalid UTF-8: err=%v UTF8OK=%v for %q",
-					err, res.UTF8OK, input)
-			}
-		} else if !sameScanError(err, wantErr) || !res.UTF8OK {
-			t.Fatalf("unclosed string: err=%v UTF8OK=%v want %v for %q",
-				err, res.UTF8OK, wantErr, input)
+		if !sameScanError(err, wantErr) {
+			t.Fatalf("unclosed string: err=%v want %v for %q", err, wantErr, input)
 		}
-	case !strictValid:
-		if err == nil || (sj.CodeOf(err) != sj.CodeUTF8 &&
-			sj.CodeOf(err) != sj.CodeOf(wantErr)) {
-			t.Fatalf("error=%v want %v or UTF8 for %q",
-				err, wantErr, input)
+		if res.UTF8OK != validOrPartialTail {
+			t.Fatalf("unclosed string: UTF8OK=%v want %v for %q",
+				res.UTF8OK, validOrPartialTail, input)
 		}
-	case !sameScanError(err, wantErr):
-		t.Fatalf("error=%v want %v for %q", err, wantErr, input)
+	default:
+		// A structural error wins over the UTF-8 state, which stays unknown.
+		if !sameScanError(err, wantErr) {
+			t.Fatalf("error=%v want %v for %q", err, wantErr, input)
+		}
 	}
 	if err != nil {
 		checkIndexOrder(t, input, idx, false)

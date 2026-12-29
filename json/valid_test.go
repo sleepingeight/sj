@@ -5,25 +5,11 @@ import (
 	stdjson "encoding/json"
 	"strings"
 	"testing"
-	"unicode/utf8"
 
 	"pgregory.net/rapid"
 
 	sjjson "github.com/sleepingeight/sj/json"
 )
-
-// sjValidAgreesWithStd reports whether sjjson.Valid agrees with
-// encoding/json.Valid, or whether the difference is the documented RFC 8259
-// section 8.1 strictness. encoding/json.Valid ignores invalid UTF-8 inside
-// strings, and sjjson.Valid rejects it. When encoding/json.Valid returns true,
-// every byte outside string literals is ASCII. Thus invalid UTF-8 in the input
-// can occur only inside a string.
-func sjValidAgreesWithStd(data []byte, got, want bool) bool {
-	if got == want {
-		return true
-	}
-	return !got && want && !utf8.Valid(data)
-}
 
 func TestValidEncodingJSONParityEdges(t *testing.T) {
 	cases := []string{
@@ -44,7 +30,7 @@ func TestValidEncodingJSONParityEdges(t *testing.T) {
 	for _, tc := range cases {
 		data := []byte(tc)
 		got, want := sjjson.Valid(data), stdjson.Valid(data)
-		if !sjValidAgreesWithStd(data, got, want) {
+		if got != want {
 			t.Errorf("Valid(%q) = %v, encoding/json.Valid = %v", tc, got, want)
 		}
 	}
@@ -173,7 +159,7 @@ func TestPBTValidEncodingJSONParity(t *testing.T) {
 			}
 		}
 		got, want := sjjson.Valid(data), stdjson.Valid(data)
-		if !sjValidAgreesWithStd(data, got, want) {
+		if got != want {
 			t.Fatalf("Valid(%q) = %v, encoding/json.Valid = %v", data, got, want)
 		}
 	})

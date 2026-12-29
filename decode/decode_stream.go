@@ -517,6 +517,7 @@ type streamChunkCursor struct {
 	realLen     int
 	entry       int
 	noBackslash bool
+	utf8OK      bool
 }
 
 // streamChunkElement locates one complete container element within a scanned
@@ -618,6 +619,7 @@ func (d *Decoder) scanChunkWindow(cs *streamChunkCursor) bool {
 		realLen:     realLen,
 		entry:       0,
 		noBackslash: noBackslash,
+		utf8OK:      res.UTF8OK,
 	}
 	return true
 }
@@ -632,6 +634,7 @@ func (d *Decoder) bindView(
 	b := d.buf[cs.scanStart : cs.scanStart+cs.scanLen+sj.Padding]
 	it.resetView(b, cs.scanLen, d.scanIdx[:cs.realLen], 0, md)
 	it.noBackslash = cs.noBackslash
+	it.fixUTF8 = !cs.utf8OK
 }
 
 // streamElementStatus reports how nextElement handled the next element.
@@ -711,6 +714,7 @@ func (d *Decoder) decodeChunkElement(
 	paired := d.scanIdx[el.entryStart:el.entryEnd]
 	it.resetView(b, el.end-el.start, paired, uint32(el.start-el.scanStart), md)
 	it.noBackslash = cs.noBackslash
+	it.fixUTF8 = !cs.utf8OK
 	ctx := decodeContext{plans: &d.plans, jsonNumbers: true}
 	if structPlan != nil && b[0] == '{' {
 		// decodeStructAt would reach decodeStructPtrAt with the same plan. Skip

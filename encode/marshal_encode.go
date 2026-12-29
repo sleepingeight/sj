@@ -61,12 +61,15 @@ type marshalOut struct {
 	mapAddrs    []uintptr
 	mapAddrsOff int
 	mapFrames   []anySlotFrame
-	keySort     []mapReflectEntry
-	keySortOff  int
-	packed      []uint64
-	packedOff   int
-	keyText     []byte
-	keyTextOff  int
+	// unsnappedFrames counts active map frames that have not taken their
+	// snapshot yet, so beforeUserCode stays O(1) when all are snapshotted.
+	unsnappedFrames int
+	keySort         []mapReflectEntry
+	keySortOff      int
+	packed          []uint64
+	packedOff       int
+	keyText         []byte
+	keyTextOff      int
 }
 
 func (o *marshalOut) fail(err error) {
@@ -605,7 +608,11 @@ func (o *marshalOut) encAnySlice(x []any) {
 // writeValueAny encodes a dynamic value through its cached plan and does not
 // box it into reflect.Value methods.
 func (o *marshalOut) writeValueAny(v any) {
-	typ := reflect.TypeOf(v)
+	o.writeValueTyped(v, reflect.TypeOf(v))
+}
+
+// writeValueTyped encodes v whose dynamic type is typ.
+func (o *marshalOut) writeValueTyped(v any, typ reflect.Type) {
 	p := marshalPlanFor(typ)
 	if len(o.mapFrames) != 0 && !planPure(p) {
 		o.beforeUserCode()
@@ -868,95 +875,90 @@ func (o *marshalOut) encText(p *marshalPlan, base unsafe.Pointer, addrOK bool) b
 	return false
 }
 
-// marshalPoolBuf carries the reusable output buffer and map scratch arena for
-// one Marshal call. Marshal returns an exact-sized copy of the result.
-type marshalPoolBuf struct {
-	out       []byte
-	arena     []byte
-	anySort   []mapAnyEntry
-	slotSort  []mapSlotEntry
-	mapAddrs  []uintptr
-	mapFrames []anySlotFrame
-	keySort   []mapReflectEntry
-	packed    []uint64
-	keyText   []byte
-}
-
-var marshalBufPool = sync.Pool{
+// marshalOutPool recycles the encoder state of a Marshal call: its output
+// buffer and its map scratch arena. Marshal returns an exact-sized copy of the
+// result.
+var marshalOutPool = sync.Pool{
 	New: func() any {
-		return &marshalPoolBuf{
-			out:   make([]byte, 0, 512),
-			arena: make([]byte, 1024),
+		return &marshalOut{
+			buf:   make([]byte, 0, 512),
+			arena: make([]byte, 0, 1024),
 		}
 	},
 }
 
 const marshalPoolMaxCap = 8 << 20
 
-func getMarshalBuf() *marshalPoolBuf {
-	return marshalBufPool.Get().(*marshalPoolBuf)
+func getMarshalOut(fast bool) *marshalOut {
+	o := marshalOutPool.Get().(*marshalOut)
+	o.buf = o.buf[:0]
+	o.w = nil
+	o.err = nil
+	o.escapeHTML = !fast
+	o.sortMapKeys = !fast
+	o.fastStrings = fast
+	o.rawVerbatim = fast
+	o.arenaOff = 0
+	o.anySortOff = 0
+	o.slotSortOff = 0
+	o.mapAddrsOff = 0
+	o.keySortOff = 0
+	o.packedOff = 0
+	o.keyTextOff = 0
+	o.unsnappedFrames = 0
+	return o
 }
 
-func putMarshalBuf(bp *marshalPoolBuf) {
-	if cap(bp.out) > marshalPoolMaxCap {
-		bp.out = nil
+func putMarshalOut(o *marshalOut) {
+	if cap(o.buf) > marshalPoolMaxCap {
+		o.buf = nil
 	}
-	bp.out = bp.out[:0]
-	bp.arena = bp.arena[:cap(bp.arena)]
-	bp.anySort = bp.anySort[:cap(bp.anySort)]
-	bp.slotSort = bp.slotSort[:cap(bp.slotSort)]
-	bp.mapAddrs = bp.mapAddrs[:cap(bp.mapAddrs)]
-	bp.mapFrames = bp.mapFrames[:0]
-	bp.keySort = bp.keySort[:cap(bp.keySort)]
-	bp.packed = bp.packed[:cap(bp.packed)]
-	bp.keyText = bp.keyText[:cap(bp.keyText)]
-	marshalBufPool.Put(bp)
+	o.buf = o.buf[:0]
+	o.w = nil
+	o.err = nil
+	o.arena = o.arena[:cap(o.arena)]
+	o.anySort = o.anySort[:cap(o.anySort)]
+	o.slotSort = o.slotSort[:cap(o.slotSort)]
+	o.mapAddrs = o.mapAddrs[:cap(o.mapAddrs)]
+	o.mapFrames = o.mapFrames[:0]
+	o.unsnappedFrames = 0
+	o.keySort = o.keySort[:cap(o.keySort)]
+	o.packed = o.packed[:cap(o.packed)]
+	o.keyText = o.keyText[:cap(o.keyText)]
+	marshalOutPool.Put(o)
 }
 
 // marshalPooled encodes v into a recycled scratch buffer and returns a
 // right-sized copy of the result.
 func marshalPooled(v any, fast bool) ([]byte, error) {
-	bp := getMarshalBuf()
-	o := marshalOut{
-		buf:         bp.out[:0],
-		escapeHTML:  !fast,
-		sortMapKeys: !fast,
-		fastStrings: fast,
-		rawVerbatim: fast,
-		arena:       bp.arena,
-		anySort:     bp.anySort,
-		slotSort:    bp.slotSort,
-		mapAddrs:    bp.mapAddrs,
-		mapFrames:   bp.mapFrames,
-		keySort:     bp.keySort,
-		packed:      bp.packed,
-		keyText:     bp.keyText,
-	}
+	o := getMarshalOut(fast)
 	o.marshalValue(v)
-	bp.out = o.buf
-	bp.arena = o.arena
-	bp.anySort = o.anySort
-	bp.slotSort = o.slotSort
-	bp.mapAddrs = o.mapAddrs
-	bp.mapFrames = o.mapFrames
-	bp.keySort = o.keySort
-	bp.packed = o.packed
-	bp.keyText = o.keyText
 	if o.err != nil {
-		putMarshalBuf(bp)
-		return nil, o.err
+		err := o.err
+		putMarshalOut(o)
+		return nil, err
 	}
 	res := make([]byte, len(o.buf))
 	copy(res, o.buf)
-	putMarshalBuf(bp)
+	putMarshalOut(o)
 	return res, nil
 }
 
 // marshalValue writes the encoding of v into o.buf. Typed slices with a
-// specialised writer bypass the plan walk.
+// specialised writer bypass the plan walk. Pointers, structs, and arrays go
+// directly through the plan so no chained type switch runs first.
 func (o *marshalOut) marshalValue(v any) {
 	if v == nil {
 		o.writeNull()
+		return
+	}
+	typ := reflect.TypeOf(v)
+	switch typ.Kind() {
+	case reflect.Pointer, reflect.Struct, reflect.Array:
+		o.writeValueTyped(v, typ)
+		return
+	case reflect.Map:
+		o.writeAny(v)
 		return
 	}
 	switch x := v.(type) {

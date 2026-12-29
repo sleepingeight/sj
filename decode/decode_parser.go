@@ -119,6 +119,7 @@ func (p *parser) scanPaddedInto(
 					md := min(defaultMaxDepth, int(depthMask))
 					it.reset(b, n, idx, uint32(md))
 					it.noBackslash = true
+					it.fixUTF8 = !p.rawUTF8 && needsUTF8Fix(b, n)
 					it.markRootCheckedShortcut()
 					return idx, nil
 				}
@@ -137,29 +138,33 @@ func (p *parser) scanPaddedInto(
 			it.scalarKind = sc
 			it.scalarVal = 0
 			it.noBackslash = true
+			it.fixUTF8 = false
 			return indexes, nil
-		} else if idx, sc, ok := scanTinyScalar(indexes, b, n, p.rawUTF8); ok {
+		} else if idx, sc, ok := scanTinyScalar(indexes, b, n); ok {
 			md := min(defaultMaxDepth, int(depthMask))
 			it.resetScalarRoot(b, n, idx, uint32(md))
 			it.scalarKind = sc.kind
 			it.scalarVal = sc.val
 			it.noBackslash = !sc.escape
+			it.fixUTF8 = !p.rawUTF8 && needsUTF8Fix(b, n)
 			return idx, nil
 		}
 		if b[0] != '{' && (b[0] != '[' || n <= 1 || b[1] != '{') {
-			if idx, sc, ok := tryScalarIndex(indexes, b, n, p.rawUTF8); ok {
+			if idx, sc, ok := tryScalarIndex(indexes, b, n); ok {
 				md := min(defaultMaxDepth, int(depthMask))
 				if kind := sc.kind &^ scalarRootFlag; kind != scalarNone {
 					it.resetScalarRoot(b, n, idx, uint32(md))
 					it.scalarKind = kind
 					it.scalarVal = sc.val
 					it.noBackslash = !sc.escape
+					it.fixUTF8 = !p.rawUTF8 && needsUTF8Fix(b, n)
 					return idx, nil
 				}
 				it.reset(b, n, idx, uint32(md))
 				it.scalarKind = sc.kind &^ scalarRootFlag
 				it.scalarVal = sc.val
 				it.noBackslash = !sc.escape
+				it.fixUTF8 = !p.rawUTF8 && needsUTF8Fix(b, n)
 				it.markRootCheckedShortcut()
 				return idx, nil
 			}
@@ -178,13 +183,11 @@ func (p *parser) scanPaddedInto(
 	if len(idx) <= 2 {
 		return idx, errAt(sj.CodeEmpty, int64(n))
 	}
-	if !res.UTF8OK {
-		return idx, sj.ErrorAt(sj.CodeUTF8, -1)
-	}
 	sawBackslash := res.SawBackslash
 	md := min(defaultMaxDepth, int(depthMask))
 	it.reset(b, n, idx, uint32(md))
 	it.noBackslash = !sawBackslash
+	it.fixUTF8 = !p.rawUTF8 && !res.UTF8OK
 	it.markRootCheckedShortcut()
 	return idx, nil
 }
@@ -209,6 +212,11 @@ func (it *iterator) resetScalarRoot(b []byte, n int, idx []uint32, maxDepth uint
 	it.abandoned = false
 	it.rootChecked = false
 	it.streaming = false
+	it.arrMeta = it.arrMeta[:0]
+	it.noArrMeta = false
+	it.buildMetaOnCount = false
+	it.metaFromIndex = false
+	it.fixUTF8 = false
 }
 
 // markRootCheckedShortcut marks the root container guard as satisfied. The

@@ -76,6 +76,44 @@ func escapeDiffStrings() []string {
 			out = append(out, string(b))
 		}
 	}
+	// U+2028, U+2029 and ASCII escapes at two bytes before every 8-byte word
+	// boundary, so the prefix resume of writeString must recheck them, and at
+	// tight capacities where the caller has no spare room.
+	for _, l := range []int{33, 34, 35, 40, 41, 48, 63, 64, 65, 96} {
+		for b := 32; b+8 <= l; b += 8 {
+			for _, sp := range []string{"\u2028", "\u2029", "\"", "<", "\x01"} {
+				for _, pos := range []int{b - 2, b - 1, b} {
+					raw := []byte(strings.Repeat("c", l))
+					copy(raw[pos:], sp)
+					out = append(out, string(raw))
+				}
+			}
+		}
+		raw := []byte(strings.Repeat("d", l))
+		copy(raw[l-9:], "\u2028")
+		copy(raw[1:], "\x01")
+		out = append(out, string(raw))
+	}
+	// A U+2028 sequence inside the word before an ASCII escape that stops the
+	// scan, so resuming the slow path from two bytes back would miss it.
+	for _, l := range []int{40, 64, 72, 104} {
+		for _, stop := range []int{33, 40, 64, 72} {
+			if stop >= l {
+				continue
+			}
+			for _, sp := range []string{"\u2028", "\u2029"} {
+				for _, at := range []int{stop - 8, stop - 5, stop - 3} {
+					if at < 0 {
+						continue
+					}
+					raw := []byte(strings.Repeat("e", l))
+					copy(raw[at:], sp)
+					copy(raw[stop:], "\x01")
+					out = append(out, string(raw))
+				}
+			}
+		}
+	}
 	// E2-heavy text that holds no U+2028 or U+2029.
 	e2 := strings.Repeat("€…→∂–", 12)
 	add(e2)
@@ -121,6 +159,16 @@ func TestJSONStringDifferential(t *testing.T) {
 				t.Fatalf("writeString(%q): %v", s, o.err)
 			}
 			check("writeString", string(o.buf))
+
+			// Exact capacity: the reserved room ends right after the closing quote.
+			var ot marshalOut
+			ot.escapeHTML = html
+			ot.buf = make([]byte, 0, len(s)+2)
+			ot.writeString(s)
+			if ot.err != nil {
+				t.Fatalf("writeString tight(%q): %v", s, ot.err)
+			}
+			check("writeStringTight", string(ot.buf))
 
 			var ob marshalOut
 			ob.escapeHTML = html
@@ -283,20 +331,22 @@ func TestU2028HelpersBoundary(t *testing.T) {
 			t.Fatalf("plainBytesScalar false positive on %q", s)
 		}
 	}
-	// The code must not read past or report truncated sequences at the end.
+	// The code must not read past the end of the buffer. A truncated sequence
+	// is invalid UTF-8, so plainBytesScalar rejects it as string content.
 	trunc := [][]byte{{0xe2}, {0xe2, 0x80}, {'a', 0xe2}, {'a', 'a', 0xe2, 0x80}}
 	for _, b := range trunc {
 		if hasU2028Bytes(unsafePointerOf(b), len(b)) {
 			t.Fatalf("hasU2028Bytes reported truncated %q", b)
 		}
-		if !plainBytesScalar(unsafePointerOf(b), len(b)) {
-			t.Fatalf("plainBytesScalar rejected truncated %q", b)
+		if plainBytesScalar(unsafePointerOf(b), len(b)) {
+			t.Fatalf("plainBytesScalar accepted invalid UTF-8 %q", b)
 		}
 	}
 }
 
 // refJSONStringBytes is the byte-wise reference for sj's JSON string encoding.
-// It preserves invalid UTF-8 bytes, unlike encoding/json, which replaces them.
+// It matches encoding/json: it applies the escape rules and replaces each
+// invalid UTF-8 byte with U+FFFD.
 func refJSONStringBytes(s string, escapeHTML bool) string {
 	var b strings.Builder
 	b.WriteByte('"')
@@ -333,14 +383,21 @@ func refJSONStringBytes(s string, escapeHTML bool) string {
 				b.WriteString(`\u00`)
 				b.WriteByte(hex[c>>4])
 				b.WriteByte(hex[c&15])
-			case c == 0xe2 && i+2 < len(s) && s[i+1] == 0x80 &&
-				(s[i+2] == 0xa8 || s[i+2] == 0xa9):
-				if s[i+2] == 0xa8 {
+			case c >= 0x80:
+				r, size := utf8.DecodeRuneInString(s[i:])
+				switch {
+				case r == utf8.RuneError && size == 1:
+					b.WriteString("\ufffd")
+				case r == '\u2028':
 					b.WriteString(`\u2028`)
-				} else {
+					i += size - 1
+				case r == '\u2029':
 					b.WriteString(`\u2029`)
+					i += size - 1
+				default:
+					b.WriteString(s[i : i+size])
+					i += size - 1
 				}
-				i += 2
 			default:
 				b.WriteByte(c)
 			}

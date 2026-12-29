@@ -8,6 +8,7 @@ import (
 	"encoding"
 	"math"
 	"reflect"
+	"strconv"
 
 	"github.com/sleepingeight/sj/internal/number"
 )
@@ -34,8 +35,53 @@ func isSupportedMapKey(t reflect.Type) bool {
 		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32,
 		reflect.Uint64, reflect.Uintptr:
 		return true
+	case reflect.Interface:
+		// Interface key types resolve each key when it is encoded, like
+		// encoding/json.
+		return true
 	}
 	return t.Implements(textMarshalerType)
+}
+
+// interfaceMapKeyText resolves a map key held in an interface slot to the
+// member name that encoding/json writes for it. String and integer dynamic
+// keys use their Go string and decimal forms; other keys must implement
+// encoding.TextMarshaler. Invalid UTF-8 bytes stay in the returned name and
+// the string writer replaces them.
+func (o *marshalOut) interfaceMapKeyText(keyVal reflect.Value) (string, bool) {
+	if keyVal.IsNil() {
+		o.fail(errMarshalIncorrectType)
+		return "", false
+	}
+	k := keyVal.Elem()
+	if k.Kind() == reflect.String {
+		return k.String(), true
+	}
+	if k.Kind() == reflect.Pointer && k.IsNil() {
+		// Unlike a typed map key, encoding/json rejects a nil pointer held
+		// in an interface key slot.
+		o.fail(errMarshalIncorrectType)
+		return "", false
+	}
+	if k.Type().NumMethod() != 0 {
+		if tm, ok := reflect.TypeAssert[encoding.TextMarshaler](k); ok {
+			b, err := tm.MarshalText()
+			if err != nil {
+				o.fail(err)
+				return "", false
+			}
+			return string(b), true
+		}
+	}
+	switch k.Kind() {
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		return strconv.FormatInt(k.Int(), 10), true
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32,
+		reflect.Uint64, reflect.Uintptr:
+		return strconv.FormatUint(k.Uint(), 10), true
+	}
+	o.fail(errMarshalIncorrectType)
+	return "", false
 }
 
 // marshalerHookOf reports whether v implements one of the encoder's marshal

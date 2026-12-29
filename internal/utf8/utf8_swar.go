@@ -230,6 +230,11 @@ func packHigh8(m uint64) uint64 {
 // runes, and truncated sequences.
 func validUTF8(b []byte, n int) bool {
 	p := b[:n:n]
+	if len(p) >= 256 {
+		if c := p[0]; c >= 0xE0 && c <= 0xEF && proveFast(p) {
+			return true
+		}
+	}
 	var state uint64
 	i := 0
 	// The 128-byte loop classifies two blocks per iteration so the two

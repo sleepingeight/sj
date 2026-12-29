@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"reflect"
+	"runtime"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -75,6 +76,9 @@ const (
 type marshalPlan struct {
 	typ  reflect.Type
 	kind reflect.Kind
+	// typePtr holds the runtime type descriptor address of typ, which keys the
+	// direct-mapped plan cache.
+	typePtr uintptr
 
 	rawType   bool
 	isNumber  bool
@@ -126,12 +130,53 @@ type marshalPlan struct {
 
 // planPathStep is one field offset along a promoted field path. deref marks
 // an embedded pointer that the code must dereference and skip when nil.
+// Field option bits used by the struct loop.
+const (
+	fieldOmitEmpty uint8 = 1 << iota
+	fieldOmitZero
+	// fieldSlow marks a field the struct loop writes through the generic
+	// path: its key has no inline two-word form or its value is quoted.
+	fieldSlow
+)
+
 type planPathStep struct {
 	offset uintptr
 	deref  bool
 }
 
 type marshalField struct {
+	// The fields the write path reads come first so that a single cache line
+	// holds the preloaded key words, the value plan, the field offset, the
+	// resolved op, and the option flags. The key slices and the promoted-field
+	// path stay off that line.
+	//
+	// keyWord0 through keyWord3 hold keyComma as four little-endian words padded
+	// with zeros past its end.
+	keyWord0 uint64
+	keyWord1 uint64
+	keyWord2 uint64
+	keyWord3 uint64
+	// plan describes how to encode the field value.
+	plan *marshalPlan
+	// offset is the byte offset of the field within its struct.
+	offset uintptr
+	// op is plan.op copied here, so the struct loop dispatches on the field
+	// without first loading the plan.
+	op marshalOp
+	// opts holds the field option bits. Zero is the common plain field: the
+	// struct loop then skips every option test and writes the key words.
+	opts uint8
+	// keyWordLen is the byte length of keyComma when its bytes equal the plain
+	// and raw key forms and fit in four words; zero asks the caller to use the
+	// pre-encoded key slice path.
+	keyWordLen uint8
+	// omitEmpty, omitZero, quoted, and quoteKind hold the field options.
+	omitEmpty bool
+	omitZero  bool
+	quoted    bool
+	quoteKind reflect.Kind
+	quotePtr  bool
+	zeroMode  zeroMode
 	// keyComma is the pre-encoded `,"name":` with HTML escaping enabled. The
 	// first field uses keyComma[1:] to omit the comma at the start.
 	keyComma []byte
@@ -142,20 +187,8 @@ type marshalField struct {
 	// uses it when it differs from keyCommaPlain and keyComma. A nil value means
 	// keyCommaPlain or keyComma already is the raw form.
 	keyCommaRaw []byte
-	// keyWord0 and keyWord1 hold keyComma as two little-endian words and pad it
-	// with zeros past its end for the streaming key store.
-	keyWord0 uint64
-	keyWord1 uint64
-	offset   uintptr
 	// path is non-nil for fields promoted from embedded structs.
-	path      []planPathStep
-	omitEmpty bool
-	omitZero  bool
-	zeroMode  zeroMode
-	quoted    bool
-	quoteKind reflect.Kind
-	quotePtr  bool
-	plan      *marshalPlan
+	path []planPathStep
 }
 
 // keyFor returns the pre-encoded `,"name":` key for the value of escapeHTML.
@@ -187,15 +220,40 @@ func (o *marshalOut) keyField(f *marshalField) []byte {
 
 var marshalPlanCache sync.Map // map[reflect.Type]*marshalPlan
 
+// planFastCache is a direct-mapped cache in front of marshalPlanCache. The
+// runtime type descriptor address keys each slot; the common repeated type
+// hits without a map hash or interface boxing.
+const planFastCacheSize = 1024
+
+var planFastCache [planFastCacheSize]atomic.Pointer[marshalPlan]
+
+func planFastIndex(ptr uintptr) uintptr {
+	return (ptr>>4 ^ ptr>>14) & (planFastCacheSize - 1)
+}
+
 func marshalPlanFor(t reflect.Type) *marshalPlan {
+	tp := uintptr((*efaceHeader)(unsafe.Pointer(&t)).data)
+	slot := &planFastCache[planFastIndex(tp)]
+	if p := slot.Load(); p != nil && p.typePtr == tp {
+		return p
+	}
+	return marshalPlanSlow(t, slot)
+}
+
+//go:noinline
+func marshalPlanSlow(t reflect.Type, slot *atomic.Pointer[marshalPlan]) *marshalPlan {
 	if p, ok := marshalPlanCache.Load(t); ok {
-		return p.(*marshalPlan)
+		mp := p.(*marshalPlan)
+		slot.Store(mp)
+		return mp
 	}
 	seen := make(map[reflect.Type]*marshalPlan)
 	p := buildMarshalPlan(t, seen)
 	for typ, bp := range seen {
+		bp.typePtr = uintptr((*efaceHeader)(unsafe.Pointer(&typ)).data)
 		marshalPlanCache.LoadOrStore(typ, bp)
 	}
+	slot.Store(p)
 	return p
 }
 
@@ -227,6 +285,7 @@ func buildMarshalPlan(t reflect.Type, seen map[reflect.Type]*marshalPlan) *marsh
 	p := &marshalPlan{
 		typ:      t,
 		kind:     t.Kind(),
+		typePtr:  uintptr((*efaceHeader)(unsafe.Pointer(&t)).data),
 		direct:   typeIsDirectIface(t),
 		maxBytes: -1,
 	}
@@ -256,6 +315,18 @@ func buildMarshalPlan(t reflect.Type, seen map[reflect.Type]*marshalPlan) *marsh
 			p.addrText = pt.Implements(textMarshalerType)
 		}
 	}
+	// A struct that embeds time.Time by value at offset 0 and inherits
+	// MarshalJSON from it (a compiler-generated wrapper method) encodes to
+	// the same bytes as the embedded time.Time. Write it through the time
+	// path so no per-value []byte allocation and MarshalJSON call is needed.
+	if p.valueJSON && !p.valueRaw && t.Kind() == reflect.Struct &&
+		embeddedTime(t, types.time, types.json) {
+		p.isTime = true
+	} else if p.valueJSON && !p.valueRaw && t.Kind() == reflect.Pointer &&
+		t.Elem().Kind() == reflect.Struct &&
+		embeddedTimePtr(t, types.time, types.json) {
+		p.isTimePtr = true
+	}
 	switch t.Kind() {
 	case reflect.Struct:
 		fields := make([]marshalField, 0, t.NumField())
@@ -270,6 +341,7 @@ func buildMarshalPlan(t reflect.Type, seen map[reflect.Type]*marshalPlan) *marsh
 				omitZero:  rf.OmitZero,
 				quoted:    rf.Quoted,
 				plan:      fp,
+				op:        fp.op,
 			}
 			if rf.OmitZero {
 				mf.zeroMode = zeroModeOf(rf.StructField.Type)
@@ -281,10 +353,25 @@ func buildMarshalPlan(t reflect.Type, seen map[reflect.Type]*marshalPlan) *marsh
 			if !bytes.Equal(keyRaw, keyPlain) {
 				mf.keyCommaRaw = append([]byte{','}, keyRaw...)
 			}
-			var kw [16]byte
+			var kw [32]byte
 			copy(kw[:], mf.keyComma)
 			mf.keyWord0 = binary.LittleEndian.Uint64(kw[:8])
-			mf.keyWord1 = binary.LittleEndian.Uint64(kw[8:])
+			mf.keyWord1 = binary.LittleEndian.Uint64(kw[8:16])
+			mf.keyWord2 = binary.LittleEndian.Uint64(kw[16:24])
+			mf.keyWord3 = binary.LittleEndian.Uint64(kw[24:])
+			if len(mf.keyComma) <= 32 && mf.keyCommaPlain == nil &&
+				mf.keyCommaRaw == nil {
+				mf.keyWordLen = uint8(len(mf.keyComma))
+			}
+			if rf.OmitEmpty {
+				mf.opts |= fieldOmitEmpty
+			}
+			if rf.OmitZero {
+				mf.opts |= fieldOmitZero
+			}
+			if rf.Quoted || mf.keyWordLen == 0 {
+				mf.opts |= fieldSlow
+			}
 			if len(path) == 1 && !path[0].deref {
 				mf.offset = path[0].offset
 			} else {
@@ -436,6 +523,66 @@ func byteElemHooked(elem reflect.Type, types *marshalTypeSet) bool {
 	pt := reflect.PointerTo(elem)
 	return pt.Implements(types.rawJSON) || pt.Implements(types.json) ||
 		pt.Implements(textMarshalerType)
+}
+
+// embeddedTime reports whether t is a struct that embeds time.Time by value
+// at offset 0, has no other embedded field that provides MarshalJSON, and
+// gets its MarshalJSON method from the promotion wrapper of time.Time.
+func embeddedTime(t, timeType, jsonType reflect.Type) bool {
+	if t.Kind() != reflect.Struct {
+		return false
+	}
+	found := false
+	for f := range t.Fields() {
+		if !f.Anonymous {
+			continue
+		}
+		if f.Type == timeType {
+			if f.Offset != 0 {
+				return false
+			}
+			found = true
+			continue
+		}
+		if embeddedProvidesJSON(f.Type, jsonType) {
+			return false
+		}
+	}
+	if !found {
+		return false
+	}
+	return methodAutogenerated(t)
+}
+
+// embeddedTimePtr is embeddedTime for a pointer to a struct type whose
+// MarshalJSON method is the promotion wrapper.
+func embeddedTimePtr(t, timeType, jsonType reflect.Type) bool {
+	if t.Kind() != reflect.Pointer || !embeddedTime(t.Elem(), timeType, jsonType) {
+		return false
+	}
+	return methodAutogenerated(t)
+}
+
+func embeddedProvidesJSON(ft, jsonType reflect.Type) bool {
+	if ft.Implements(jsonType) {
+		return true
+	}
+	return ft.Kind() != reflect.Interface && reflect.PointerTo(ft).Implements(jsonType)
+}
+
+// methodAutogenerated reports whether the MarshalJSON method of t is a
+// compiler-generated promotion wrapper.
+func methodAutogenerated(t reflect.Type) bool {
+	m, ok := t.MethodByName("MarshalJSON")
+	if !ok {
+		return false
+	}
+	fn := runtime.FuncForPC(m.Func.Pointer())
+	if fn == nil {
+		return false
+	}
+	file, _ := fn.FileLine(fn.Entry())
+	return file == "<autogenerated>"
 }
 
 // typeIsDirectIface reports whether the representation of t is a single

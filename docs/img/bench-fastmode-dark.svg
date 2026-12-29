@@ -21,27 +21,27 @@
 <text x="496.0" y="243.0" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="23" fill="#e8eef5" text-anchor="end" font-weight="400">TwitterStatus Interface Marshal</text>
 <rect x="520.0" y="210.0" width="750.0" height="22.0" fill="#3c444e"/>
 <text x="1284.0" y="227.0" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="21" fill="#8b949e" text-anchor="start" font-weight="400">1.00x</text>
-<rect x="520.0" y="238.0" width="527.0" height="22.0" fill="#58a6f7"/>
-<text x="1061.0" y="255.0" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="21" fill="#e8eef5" text-anchor="start" font-weight="500">0.70x  (-30%)</text>
+<rect x="520.0" y="238.0" width="483.1" height="22.0" fill="#58a6f7"/>
+<text x="1017.1" y="255.0" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="21" fill="#e8eef5" text-anchor="start" font-weight="500">0.64x  (-36%)</text>
 <text x="496.0" y="319.0" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="23" fill="#e8eef5" text-anchor="end" font-weight="400">SyntheaFHIR Interface Marshal</text>
 <rect x="520.0" y="286.0" width="750.0" height="22.0" fill="#3c444e"/>
 <text x="1284.0" y="303.0" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="21" fill="#8b949e" text-anchor="start" font-weight="400">1.00x</text>
-<rect x="520.0" y="314.0" width="688.9" height="22.0" fill="#58a6f7"/>
-<text x="1222.9" y="331.0" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="21" fill="#e8eef5" text-anchor="start" font-weight="500">0.92x  (-8%)</text>
+<rect x="520.0" y="314.0" width="699.3" height="22.0" fill="#58a6f7"/>
+<text x="1233.3" y="331.0" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="21" fill="#e8eef5" text-anchor="start" font-weight="500">0.93x  (-7%)</text>
 <text x="496.0" y="395.0" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="23" fill="#e8eef5" text-anchor="end" font-weight="400">GolangSource Interface Marshal</text>
 <rect x="520.0" y="362.0" width="750.0" height="22.0" fill="#3c444e"/>
 <text x="1284.0" y="379.0" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="21" fill="#8b949e" text-anchor="start" font-weight="400">1.00x</text>
-<rect x="520.0" y="390.0" width="635.5" height="22.0" fill="#58a6f7"/>
-<text x="1169.5" y="407.0" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="21" fill="#e8eef5" text-anchor="start" font-weight="500">0.85x  (-15%)</text>
+<rect x="520.0" y="390.0" width="610.5" height="22.0" fill="#58a6f7"/>
+<text x="1144.5" y="407.0" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="21" fill="#e8eef5" text-anchor="start" font-weight="500">0.81x  (-19%)</text>
 <text x="496.0" y="471.0" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="23" fill="#e8eef5" text-anchor="end" font-weight="400">StringUnicode Concrete Unmarshal</text>
 <rect x="520.0" y="438.0" width="750.0" height="22.0" fill="#3c444e"/>
 <text x="1284.0" y="455.0" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="21" fill="#8b949e" text-anchor="start" font-weight="400">1.00x</text>
-<rect x="520.0" y="466.0" width="457.0" height="22.0" fill="#58a6f7"/>
-<text x="991.0" y="483.0" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="21" fill="#e8eef5" text-anchor="start" font-weight="500">0.61x  (-39%)</text>
+<rect x="520.0" y="466.0" width="434.2" height="22.0" fill="#58a6f7"/>
+<text x="968.2" y="483.0" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="21" fill="#e8eef5" text-anchor="start" font-weight="500">0.58x  (-42%)</text>
 <text x="496.0" y="547.0" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="23" fill="#e8eef5" text-anchor="end" font-weight="400">StringUnicode Interface Unmarshal</text>
 <rect x="520.0" y="514.0" width="750.0" height="22.0" fill="#3c444e"/>
 <text x="1284.0" y="531.0" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="21" fill="#8b949e" text-anchor="start" font-weight="400">1.00x</text>
-<rect x="520.0" y="542.0" width="500.0" height="22.0" fill="#58a6f7"/>
-<text x="1034.0" y="559.0" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="21" fill="#e8eef5" text-anchor="start" font-weight="500">0.67x  (-33%)</text>
+<rect x="520.0" y="542.0" width="482.1" height="22.0" fill="#58a6f7"/>
+<text x="1016.1" y="559.0" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="21" fill="#e8eef5" text-anchor="start" font-weight="500">0.64x  (-36%)</text>
 <text x="805.0" y="656.0" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="22" fill="#8b949e" text-anchor="middle" font-weight="400">Time as a share of the compatible default (lower is better)</text>
 </svg>

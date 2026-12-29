@@ -205,8 +205,15 @@ func unmarshalJSON(b []byte, out any, rawUTF8 bool) error {
 		// encoding/json rejects a leading UTF-8 BOM. Decoding must not strip it.
 		return errAt(sj.CodeSyntax, 0)
 	}
+	if handled, err := decodeRootRawFast(b, out, rawUTF8); handled {
+		return err
+	}
 	p := borrowParser()
 	p.rawUTF8 = rawUTF8
+	if tryOptimisticUnmarshal(b, out, p) {
+		releaseParser(p)
+		return nil
+	}
 	v, err := p.iterate(b)
 	if err != nil {
 		releaseParser(p)
@@ -241,7 +248,11 @@ func unmarshalJSON(b []byte, out any, rawUTF8 bool) error {
 	// verbatim, so they keep the full token-validation walk.
 	var rootEnd, strBytes int
 	if rootRawTarget(out) {
+		// The raw hook receives the whole root value, so no array length is
+		// needed and the walk skips the recording work.
+		v.it.noArrMeta = true
 		rootEnd, _, strBytes, err = validateSyntaxRoot(v)
+		v.it.noArrMeta = false
 	} else {
 		rootEnd, _, strBytes, err = validateSyntaxRootGrammar(v)
 	}

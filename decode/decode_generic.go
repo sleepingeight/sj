@@ -18,6 +18,9 @@ import (
 // is at index pos. The input already passed grammar validation, so the walk
 // trusts the index layout and needs only bounds checks.
 func (it *iterator) countArrayFast(pos int) int {
+	if n, ok := it.containerCountAt(pos); ok {
+		return n
+	}
 	total := it.idxLen
 	idxp := unsafe.Pointer(unsafe.SliceData(it.idx))
 	bp := unsafe.Pointer(unsafe.SliceData(it.b))
@@ -319,9 +322,13 @@ func decodeGenericArrayAt(
 	if it.byteAt(p) == ']' {
 		return emptyAnySliceValue, p + 1, nil
 	}
-	n, flat := it.countFlatArrayFast(pos)
-	if !flat {
-		n, _ = it.countArrayHint(pos, 32)
+	n := it.arrayLenAt(pos)
+	if n <= 0 {
+		var flat bool
+		n, flat = it.countFlatArrayFast(pos)
+		if !flat {
+			n, _ = it.countArrayHint(pos, 32)
+		}
 	}
 	out := ctx.newAnyBacking(n)
 	for {
@@ -462,7 +469,13 @@ func decodeGenericObjectAt(
 	// The first 16 members are already in the buffer. Count only the members
 	// after them, so big objects do not walk the containers again that the
 	// decoder already decoded.
-	out := make(map[string]any, n+it.countObjectMembersExact(p))
+	size := n
+	if total, ok := it.containerCountAt(pos); ok {
+		size = total
+	} else {
+		size += it.countObjectMembersExact(p)
+	}
+	out := make(map[string]any, size)
 	for i := range n {
 		out[kbuf[i]] = vbuf[i]
 	}

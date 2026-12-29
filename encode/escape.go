@@ -5,7 +5,32 @@ import (
 	"unsafe"
 
 	"github.com/sleepingeight/sj/internal/number"
+	"github.com/sleepingeight/sj/internal/scan"
+	sjutf8 "github.com/sleepingeight/sj/internal/utf8"
 )
+
+// validUTF8Bytes reports whether the n bytes at p are valid UTF-8.
+func validUTF8Bytes(p unsafe.Pointer, n int) bool {
+	return sjutf8.Valid(unsafe.Slice((*byte)(p), n))
+}
+
+// sanitizeUTF8Bytes returns s unchanged when it is valid UTF-8. Otherwise it
+// returns a copy with each invalid byte replaced by U+FFFD, which is what the
+// JSON string encoders emit for Go string content.
+func sanitizeUTF8Bytes(s []byte) []byte {
+	if len(s) == 0 || sjutf8.Valid(s) {
+		return s
+	}
+	return sjutf8.AppendReplaceInvalid(make([]byte, 0, len(s)+8), s)
+}
+
+// sanitizeUTF8String is sanitizeUTF8Bytes for a string.
+func sanitizeUTF8String(s string) string {
+	if len(s) == 0 || sjutf8.ValidString(s) {
+		return s
+	}
+	return sjutf8.ReplaceInvalid(s)
+}
 
 const (
 	swarOnes   = 0x0101010101010101
@@ -184,6 +209,7 @@ func hasU2028Bytes(src unsafe.Pointer, n int) bool {
 // hasEscapeWord reports and no U+2028 or U+2029 start. It is the exact scalar
 // test for short strings.
 func plainBytesScalar(src unsafe.Pointer, n int) bool {
+	hi := false
 	for i := range n {
 		c := *(*byte)(unsafe.Add(src, i))
 		if c < 0x80 {
@@ -192,6 +218,7 @@ func plainBytesScalar(src unsafe.Pointer, n int) bool {
 			}
 			continue
 		}
+		hi = true
 		if c == 0xe2 && i+2 < n && *(*byte)(unsafe.Add(src, i+1)) == 0x80 {
 			last := *(*byte)(unsafe.Add(src, i+2))
 			if last == 0xa8 || last == 0xa9 {
@@ -199,14 +226,7 @@ func plainBytesScalar(src unsafe.Pointer, n int) bool {
 			}
 		}
 	}
-	return true
-}
-
-// gatherLaneBits packs a 0x80-per-lane mask into an 8-bit value, where bit i
-// describes byte i of the little-endian word.
-func gatherLaneBits(mask uint64) uint8 {
-	x := (mask >> 7) & swarOnes
-	return uint8((x * 0x0102040810204080) >> 56)
+	return !hi || validUTF8Bytes(src, n)
 }
 
 // isEscapeByte reports whether c stops a plain string run or needs an escape.
@@ -375,7 +395,8 @@ func writePlainQuoted(p unsafe.Pointer, src unsafe.Pointer, n int) bool {
 			w1 := number.LoadLittle64(unsafe.Add(src, n-8))
 			esc := hasEscapeWord(w0) | hasEscapeWord(w1)
 			hi := (w0 | w1) & swarHighs
-			if esc != 0 || hi != 0 && hasU2028Span16(w0, w1, n) {
+			if esc != 0 || hi != 0 &&
+				(hasU2028Span16(w0, w1, n) || !validUTF8Bytes(src, n)) {
 				return false
 			}
 			*(*byte)(p) = '"'
@@ -390,7 +411,8 @@ func writePlainQuoted(p unsafe.Pointer, src unsafe.Pointer, n int) bool {
 			w := uint64(l0) | uint64(l1)<<32
 			esc := hasEscapeWord(w)
 			hi := w & swarHighs
-			if esc != 0 || hi != 0 && hasU2028Span8(l0, l1, n) {
+			if esc != 0 || hi != 0 &&
+				(hasU2028Span8(l0, l1, n) || !validUTF8Bytes(src, n)) {
 				return false
 			}
 			*(*byte)(p) = '"'
@@ -418,7 +440,8 @@ func writePlainQuoted(p unsafe.Pointer, src unsafe.Pointer, n int) bool {
 		w2 := number.LoadLittle64(unsafe.Add(src, n-8))
 		esc := hasEscapeWord(w0) | hasEscapeWord(w1) | hasEscapeWord(w2)
 		hi := (w0 | w1 | w2) & swarHighs
-		if esc != 0 || hi != 0 && hasU2028Span24(w0, w1, w2, n) {
+		if esc != 0 || hi != 0 &&
+			(hasU2028Span24(w0, w1, w2, n) || !validUTF8Bytes(src, n)) {
 			return false
 		}
 		*(*byte)(p) = '"'
@@ -433,7 +456,8 @@ func writePlainQuoted(p unsafe.Pointer, src unsafe.Pointer, n int) bool {
 	w3 := number.LoadLittle64(unsafe.Add(src, n-8))
 	esc := hasEscapeWord(w0) | hasEscapeWord(w1) | hasEscapeWord(w2) | hasEscapeWord(w3)
 	hi := (w0 | w1 | w2 | w3) & swarHighs
-	if esc != 0 || hi != 0 && hasU2028Span32(w0, w1, w2, w3, n) {
+	if esc != 0 || hi != 0 &&
+		(hasU2028Span32(w0, w1, w2, w3, n) || !validUTF8Bytes(src, n)) {
 		return false
 	}
 	*(*byte)(p) = '"'
@@ -480,7 +504,8 @@ func appendJSONStringString(dst []byte, s string, escapeHTML bool) []byte {
 			w1 := number.LoadLittle64(unsafe.Add(src, n-8))
 			esc := hasEscapeWord(w0) | hasEscapeWord(w1)
 			hi := (w0 | w1) & swarHighs
-			if esc == 0 && (hi == 0 || !hasU2028Span16(w0, w1, n)) {
+			if esc == 0 && (hi == 0 ||
+				!hasU2028Span16(w0, w1, n) && sjutf8.ValidString(s)) {
 				*(*byte)(base) = '"'
 				q := unsafe.Add(base, 1)
 				number.PutLittle64(q, w0)
@@ -494,7 +519,8 @@ func appendJSONStringString(dst []byte, s string, escapeHTML bool) []byte {
 			w := uint64(l0) | uint64(l1)<<32
 			esc := hasEscapeWord(w)
 			hi := w & swarHighs
-			if esc == 0 && (hi == 0 || !hasU2028Span8(l0, l1, n)) {
+			if esc == 0 && (hi == 0 ||
+				!hasU2028Span8(l0, l1, n) && sjutf8.ValidString(s)) {
 				*(*byte)(base) = '"'
 				q := unsafe.Add(base, 1)
 				number.PutLittle32(q, l0)
@@ -569,6 +595,12 @@ func copyPlainRun(dst unsafe.Pointer, src unsafe.Pointer, run int) {
 // the plain runs with stores that overlap, and translates only the escape
 // bytes. It copies multibyte UTF-8 bytes unchanged except U+2028 and U+2029.
 func appendJSONStringEscapedShort(dst []byte, s []byte, escapeHTML bool) []byte {
+	if !sjutf8.Valid(s) {
+		s = sanitizeUTF8Bytes(s)
+		if len(s) > 16 {
+			return appendJSONStringLong(dst, s, escapeHTML)
+		}
+	}
 	n := len(s)
 	m := len(dst)
 	if cap(dst)-m < 6*n+2 {
@@ -610,9 +642,9 @@ func appendJSONStringEscapedShort(dst []byte, s []byte, escapeHTML bool) []byte 
 		*(*byte)(unsafe.Add(base, p)) = '"'
 		return dst[:p+1]
 	}
-	mask := uint64(gatherLaneBits(escapeMaskWord(number.LoadLittle64(src))))
+	mask := uint64(scan.GatherBits(escapeMaskWord(number.LoadLittle64(src))))
 	if n > 8 {
-		lanes := uint64(gatherLaneBits(
+		lanes := uint64(scan.GatherBits(
 			escapeMaskWord(number.LoadLittle64(unsafe.Add(src, n-8)))))
 		mask |= (lanes >> uint(16-n)) << 8
 	}
@@ -673,6 +705,8 @@ func u2028StartMaskWord(w, nxt uint64) uint64 {
 // The form includes the quote and backslash escapes. It is the general scalar
 // path after the word scanner stops.
 func appendStringTail(dst []byte, s []byte, escapeHTML bool) []byte {
+	// Callers pass s only after appendJSONStringLongFromState has checked or
+	// sanitized the whole input, so s is valid UTF-8 here.
 	for i := 0; i < len(s); {
 		c := s[i]
 		if isLiteralJSONByte(c) {
@@ -704,16 +738,37 @@ func appendStringTail(dst []byte, s []byte, escapeHTML bool) []byte {
 // escapes does not fit. Runs of escapes switch to the byte loop when small
 // runs repeat.
 func appendJSONStringLong(dst []byte, s []byte, escapeHTML bool) []byte {
-	n := len(s)
-	if cap(dst)-len(dst) < n+2 {
-		dst = number.GrowBytes(dst, n+2)
+	return appendJSONStringLongFromState(dst, s, escapeHTML, 0, false)
+}
+
+// appendJSONStringLongFromState is appendJSONStringLong resuming at byte pos
+// of s. The caller has already copied s[:pos] unchanged to dst's backing array
+// just past len(dst), and dst has room for it. That lets a caller that scanned
+// a plain prefix continue without scanning the prefix a second time. When
+// validated is true the caller already proved that s is valid UTF-8, so no
+// second check is needed.
+func appendJSONStringLongFromState(
+	dst []byte, s []byte, escapeHTML bool, pos int, validated bool,
+) []byte {
+	if !validated && !sjutf8.Valid(s) {
+		// The caller already copied s[:pos] verbatim past len(dst) in dst's backing
+		// array. Replacement changes the length of that prefix when it holds
+		// invalid bytes, so ignore the copy and rescan from byte 0.
+		pos = 0
+		s = sanitizeUTF8Bytes(s)
 	}
+	n := len(s)
 	m := len(dst)
+	if pos != 0 {
+		dst = dst[:m+pos]
+	}
+	if cap(dst)-len(dst) < n-pos+2 {
+		dst = number.GrowBytes(dst, n-pos+2)
+	}
 	base := unsafe.Add(unsafe.Pointer(unsafe.SliceData(dst)), m)
 	limit := cap(dst) - m
 	*(*byte)(base) = '"'
-	p := 1
-	pos := 0
+	p := pos + 1
 	stall := 0
 	for pos < n {
 		if limit-p < n-pos {
@@ -801,7 +856,8 @@ func appendPlainShortOne(base unsafe.Pointer, p int, s string) (int, bool) {
 		w1 := number.LoadLittle64(unsafe.Add(src, l-8))
 		esc := hasEscapeWord(w0) | hasEscapeWord(w1)
 		hi := (w0 | w1) & swarHighs
-		if esc != 0 || hi != 0 && hasU2028Span16(w0, w1, l) {
+		if esc != 0 || hi != 0 &&
+			(hasU2028Span16(w0, w1, l) || !sjutf8.ValidString(s)) {
 			return p, false
 		}
 		*(*byte)(basep) = '"'
@@ -816,7 +872,8 @@ func appendPlainShortOne(base unsafe.Pointer, p int, s string) (int, bool) {
 		w := uint64(l0) | uint64(l1)<<32
 		esc := hasEscapeWord(w)
 		hi := w & swarHighs
-		if esc != 0 || hi != 0 && hasU2028Span8(l0, l1, l) {
+		if esc != 0 || hi != 0 &&
+			(hasU2028Span8(l0, l1, l) || !sjutf8.ValidString(s)) {
 			return p, false
 		}
 		*(*byte)(basep) = '"'
@@ -874,7 +931,8 @@ func appendPlainShortArray(dst []byte, values []string, p, extra int,
 				w1 := number.LoadLittle64(unsafe.Add(src, l-8))
 				esc := hasEscapeWord(w0) | hasEscapeWord(w1)
 				hi := (w0 | w1) & swarHighs
-				if esc == 0 && (hi == 0 || !hasU2028Span16(w0, w1, l)) {
+				if esc == 0 && (hi == 0 ||
+					!hasU2028Span16(w0, w1, l) && sjutf8.ValidString(s)) {
 					*(*byte)(basep) = '"'
 					q := unsafe.Add(basep, 1)
 					number.PutLittle64(q, w0)
@@ -887,7 +945,8 @@ func appendPlainShortArray(dst []byte, values []string, p, extra int,
 				l0 := number.LoadLittle32(src)
 				l1 := number.LoadLittle32(unsafe.Add(src, l-4))
 				w := uint64(l0) | uint64(l1)<<32
-				if hasEscapeWord(w) == 0 && (w&swarHighs == 0 || !hasU2028Span8(l0, l1, l)) {
+				if hasEscapeWord(w) == 0 && (w&swarHighs == 0 ||
+					!hasU2028Span8(l0, l1, l) && sjutf8.ValidString(s)) {
 					*(*byte)(basep) = '"'
 					q := unsafe.Add(basep, 1)
 					number.PutLittle32(q, l0)
@@ -914,7 +973,8 @@ func appendPlainShortArray(dst []byte, values []string, p, extra int,
 			w2 := number.LoadLittle64(unsafe.Add(src, l-8))
 			esc := hasEscapeWord(w0) | hasEscapeWord(w1) | hasEscapeWord(w2)
 			hi := (w0 | w1 | w2) & swarHighs
-			if esc == 0 && (hi == 0 || !hasU2028Span24(w0, w1, w2, l)) {
+			if esc == 0 && (hi == 0 ||
+				!hasU2028Span24(w0, w1, w2, l) && sjutf8.ValidString(s)) {
 				*(*byte)(basep) = '"'
 				q := unsafe.Add(basep, 1)
 				number.PutLittle64(q, w0)
@@ -932,7 +992,8 @@ func appendPlainShortArray(dst []byte, values []string, p, extra int,
 			esc := hasEscapeWord(w0) | hasEscapeWord(w1) |
 				hasEscapeWord(w2) | hasEscapeWord(w3)
 			hi := (w0 | w1 | w2 | w3) & swarHighs
-			if esc == 0 && (hi == 0 || !hasU2028Span32(w0, w1, w2, w3, l)) {
+			if esc == 0 && (hi == 0 ||
+				!hasU2028Span32(w0, w1, w2, w3, l) && sjutf8.ValidString(s)) {
 				*(*byte)(basep) = '"'
 				q := unsafe.Add(basep, 1)
 				number.PutLittle64(q, w0)
@@ -944,13 +1005,18 @@ func appendPlainShortArray(dst []byte, values []string, p, extra int,
 				continue
 			}
 		}
-		if p+6*l+2 > cap(dst) {
+		if !sjutf8.ValidString(s) {
+			s = sanitizeUTF8String(s)
+			src = unsafe.Pointer(unsafe.StringData(s))
+		}
+		ll := len(s)
+		if p+6*ll+2 > cap(dst) {
 			return dst, false
 		}
 		elemStart := p
 		*(*byte)(unsafe.Add(base, p)) = '"'
 		p++
-		for k := 0; k < l; {
+		for k := 0; k < ll; {
 			c := *(*byte)(unsafe.Add(src, k))
 			if isLiteralJSONByte(c) {
 				*(*byte)(unsafe.Add(base, p)) = c
@@ -959,7 +1025,7 @@ func appendPlainShortArray(dst []byte, values []string, p, extra int,
 				continue
 			}
 			if c >= 0x80 {
-				if c == 0xe2 && k+2 < l &&
+				if c == 0xe2 && k+2 < ll &&
 					*(*byte)(unsafe.Add(src, k+1)) == 0x80 {
 					last := *(*byte)(unsafe.Add(src, k+2))
 					if last == 0xa8 || last == 0xa9 {
@@ -978,7 +1044,7 @@ func appendPlainShortArray(dst []byte, values []string, p, extra int,
 		}
 		*(*byte)(unsafe.Add(base, p)) = '"'
 		p++
-		delta := (p - elemStart) - (l + 2)
+		delta := (p - elemStart) - (ll + 2)
 		if delta > extra {
 			return dst, false
 		}
@@ -1007,7 +1073,7 @@ func appendPlainLongArray(dst []byte, values []string, p int) ([]byte, bool) {
 		basep := unsafe.Add(base, p)
 		*(*byte)(basep) = '"'
 		*(*byte)(unsafe.Add(basep, l+1)) = '"'
-		k := escapePlainRunPtr(src, unsafe.Add(basep, 1), l)
+		k, hi := escapePlainRunPtrHi(src, unsafe.Add(basep, 1), l)
 		if k != l {
 			if k < l&^15 {
 				return dst, false
@@ -1020,6 +1086,14 @@ func appendPlainLongArray(dst []byte, values []string, p int) ([]byte, bool) {
 				}
 				*(*byte)(unsafe.Add(q, off)) = c
 			}
+			// The tail copied above is ASCII, so it holds no invalid UTF-8. The
+			// prefix that escapePlainRun copied may hold some.
+			if hi && !sjutf8.ValidString(s) {
+				return dst, false
+			}
+		} else if hi && !sjutf8.ValidString(s) {
+			// The general writer replaces invalid UTF-8 with U+FFFD.
+			return dst, false
 		}
 		p += l + 2
 	}
@@ -1108,9 +1182,18 @@ func appendJSONStringArray(dst []byte, values []string, escapeHTML bool) ([]byte
 			basep := unsafe.Add(base, p)
 			*(*byte)(basep) = '"'
 			*(*byte)(unsafe.Add(basep, l+1)) = '"'
-			k := escapePlainRunPtr(src, unsafe.Add(basep, 1), l)
+			k, hi := escapePlainRunPtrHi(src, unsafe.Add(basep, 1), l)
 			if k == l {
-				p += l + 2
+				if !hi || sjutf8.ValidString(s) {
+					p += l + 2
+					continue
+				}
+				dst = appendJSONStringLong(dst[:elemStart],
+					unsafe.Slice((*byte)(src), l), escapeHTML)
+				p = len(dst)
+				base = unsafe.Pointer(unsafe.SliceData(dst))
+				capTotal = cap(dst)
+				dirty = true
 				continue
 			}
 			fullChunks := l &^ 15
@@ -1125,7 +1208,7 @@ func appendJSONStringArray(dst []byte, values []string, escapeHTML bool) ([]byte
 					*(*byte)(unsafe.Add(q, off)) = c
 					off++
 				}
-				if off == l {
+				if off == l && (!hi || sjutf8.ValidString(s)) {
 					p += l + 2
 					continue
 				}
@@ -1155,7 +1238,8 @@ func appendJSONStringArray(dst []byte, values []string, escapeHTML bool) ([]byte
 			w2 := number.LoadLittle64(unsafe.Add(src, l-8))
 			esc := hasEscapeWord(w0) | hasEscapeWord(w1) | hasEscapeWord(w2)
 			hi := (w0 | w1 | w2) & swarHighs
-			if esc == 0 && (hi == 0 || !hasU2028Span24(w0, w1, w2, l)) {
+			if esc == 0 && (hi == 0 ||
+				!hasU2028Span24(w0, w1, w2, l) && sjutf8.ValidString(s)) {
 				basep := unsafe.Add(base, p)
 				*(*byte)(basep) = '"'
 				q := unsafe.Add(basep, 1)
@@ -1196,12 +1280,21 @@ func appendJSONStringArray(dst []byte, values []string, escapeHTML bool) ([]byte
 // It returns the number of bytes that it copied. It copies non-ASCII bytes as
 // plain content except those sequences. It never writes past len(dst).
 func escapePlainRun(src []byte, dst []byte) int {
+	k, _ := escapePlainRunHi(src, dst)
+	return k
+}
+
+// escapePlainRunHi is escapePlainRun. It also reports whether any byte it
+// loaded from src had its high bit set. A false result means that the copied
+// run is pure ASCII, and so can never hold invalid UTF-8.
+func escapePlainRunHi(src []byte, dst []byte) (int, bool) {
 	n := min(len(src), len(dst))
 	if n == 0 {
-		return 0
+		return 0, false
 	}
 	srcp := unsafe.Pointer(unsafe.SliceData(src))
 	dstp := unsafe.Pointer(unsafe.SliceData(dst))
+	hi := false
 	i := 0
 	for i+32 <= n {
 		w0 := number.LoadLittle64(unsafe.Add(srcp, i))
@@ -1213,32 +1306,23 @@ func escapePlainRun(src []byte, dst []byte) int {
 		m2 := hasEscapeWord(w2)
 		m3 := hasEscapeWord(w3)
 		if m0|m1|m2|m3 != 0 {
-			ws := [4]uint64{w0, w1, w2, w3}
-			ms := [4]uint64{m0, m1, m2, m3}
-			for k := range 4 {
-				j := i + 8*k
-				stop := -1
-				if ms[k] != 0 {
-					stop = j + int(bits.TrailingZeros64(ms[k])>>3)
-				}
-				if hasByteWord(ws[k], 0xe2) != 0 {
-					var next uint64
-					if k+1 < 4 {
-						next = ws[k+1]
-					} else {
-						next = nextWordLow(src, i+32)
-					}
-					if seq := u2028MaskWord(ws[k], next); seq != 0 {
-						if sep := j + int(bits.TrailingZeros64(seq)>>3); stop < 0 || sep < stop {
-							stop = sep
-						}
-					}
-				}
-				if stop >= 0 {
-					return j + copyPartial(dstp, srcp, j, stop-j)
-				}
-				number.PutLittle64(unsafe.Add(dstp, j), ws[k])
+			hi = hi || (w0|w1|w2|w3)&swarHighs != 0
+			if stop := stopInWord(w0, m0, w1); stop >= 0 {
+				return copyPartial(dstp, srcp, i, stop), hi
 			}
+			number.PutLittle64(unsafe.Add(dstp, i), w0)
+			if stop := stopInWord(w1, m1, w2); stop >= 0 {
+				return i + 8 + copyPartial(dstp, srcp, i+8, stop), hi
+			}
+			number.PutLittle64(unsafe.Add(dstp, i+8), w1)
+			if stop := stopInWord(w2, m2, w3); stop >= 0 {
+				return i + 16 + copyPartial(dstp, srcp, i+16, stop), hi
+			}
+			number.PutLittle64(unsafe.Add(dstp, i+16), w2)
+			if stop := stopInWord(w3, m3, nextWordLow(src, i+32)); stop >= 0 {
+				return i + 24 + copyPartial(dstp, srcp, i+24, stop), hi
+			}
+			number.PutLittle64(unsafe.Add(dstp, i+24), w3)
 			i += 32
 			continue
 		}
@@ -1250,27 +1334,28 @@ func escapePlainRun(src []byte, dst []byte) int {
 			i += 32
 			continue
 		}
+		hi = true
 		if hasByteWord(w0, 0xe2) != 0 {
 			if seq := u2028MaskWord(w0, w1); seq != 0 {
-				return i + copyPartial(dstp, srcp, i, int(bits.TrailingZeros64(seq)>>3))
+				return i + copyPartial(dstp, srcp, i, int(bits.TrailingZeros64(seq)>>3)), hi
 			}
 		}
 		number.PutLittle64(unsafe.Add(dstp, i), w0)
 		if hasByteWord(w1, 0xe2) != 0 {
 			if seq := u2028MaskWord(w1, w2); seq != 0 {
-				return i + 8 + copyPartial(dstp, srcp, i+8, int(bits.TrailingZeros64(seq)>>3))
+				return i + 8 + copyPartial(dstp, srcp, i+8, int(bits.TrailingZeros64(seq)>>3)), hi
 			}
 		}
 		number.PutLittle64(unsafe.Add(dstp, i+8), w1)
 		if hasByteWord(w2, 0xe2) != 0 {
 			if seq := u2028MaskWord(w2, w3); seq != 0 {
-				return i + 16 + copyPartial(dstp, srcp, i+16, int(bits.TrailingZeros64(seq)>>3))
+				return i + 16 + copyPartial(dstp, srcp, i+16, int(bits.TrailingZeros64(seq)>>3)), hi
 			}
 		}
 		number.PutLittle64(unsafe.Add(dstp, i+16), w2)
 		if hasByteWord(w3, 0xe2) != 0 {
 			if seq := u2028MaskWord(w3, nextWordLow(src, i+32)); seq != 0 {
-				return i + 24 + copyPartial(dstp, srcp, i+24, int(bits.TrailingZeros64(seq)>>3))
+				return i + 24 + copyPartial(dstp, srcp, i+24, int(bits.TrailingZeros64(seq)>>3)), hi
 			}
 		}
 		number.PutLittle64(unsafe.Add(dstp, i+24), w3)
@@ -1278,6 +1363,7 @@ func escapePlainRun(src []byte, dst []byte) int {
 	}
 	for i+8 <= n {
 		w := number.LoadLittle64(unsafe.Add(srcp, i))
+		hi = hi || w&swarHighs != 0
 		stop := -1
 		if m := hasEscapeWord(w); m != 0 {
 			stop = i + int(bits.TrailingZeros64(m)>>3)
@@ -1290,7 +1376,7 @@ func escapePlainRun(src []byte, dst []byte) int {
 			}
 		}
 		if stop >= 0 {
-			return i + copyPartial(dstp, srcp, i, stop-i)
+			return i + copyPartial(dstp, srcp, i, stop-i), hi
 		}
 		number.PutLittle64(unsafe.Add(dstp, i), w)
 		i += 8
@@ -1299,17 +1385,38 @@ func escapePlainRun(src []byte, dst []byte) int {
 		c := src[i]
 		if c < 0x80 {
 			if !isLiteralJSONByte(c) {
-				return i
+				return i, hi
 			}
-		} else if c == 0xe2 {
-			if _, ok := isU2028At(src, i); ok {
-				return i
+		} else {
+			hi = true
+			if c == 0xe2 {
+				if _, ok := isU2028At(src, i); ok {
+					return i, hi
+				}
 			}
 		}
 		dst[i] = c
 		i++
 	}
-	return i
+	return i, hi
+}
+
+// stopInWord returns the lowest byte offset within w at which an escape or a
+// U+2028 or U+2029 sequence starts, or -1 when w is plain. m is the escape
+// mask of w from hasEscapeWord and nxt is the word that follows w.
+func stopInWord(w, m, nxt uint64) int {
+	stop := -1
+	if m != 0 {
+		stop = int(bits.TrailingZeros64(m) >> 3)
+	}
+	if w&swarHighs != 0 && hasByteWord(w, 0xe2) != 0 {
+		if seq := u2028MaskWord(w, nxt); seq != 0 {
+			if sep := int(bits.TrailingZeros64(seq) >> 3); stop < 0 || sep < stop {
+				stop = sep
+			}
+		}
+	}
+	return stop
 }
 
 // copyPartial copies k bytes (0 <= k < 8) from src[p:] to dst[p:] and returns
@@ -1330,8 +1437,10 @@ func copyPartial(dst, src unsafe.Pointer, p, k int) int {
 	return k
 }
 
-func escapePlainRunPtr(src unsafe.Pointer, dst unsafe.Pointer, n int) int {
-	return escapePlainRun(
+// escapePlainRunPtrHi is escapePlainRun for an unsafe src and dst. It also
+// reports whether any byte it loaded from src had its high bit set.
+func escapePlainRunPtrHi(src unsafe.Pointer, dst unsafe.Pointer, n int) (int, bool) {
+	return escapePlainRunHi(
 		unsafe.Slice((*byte)(src), n),
 		unsafe.Slice((*byte)(dst), n),
 	)

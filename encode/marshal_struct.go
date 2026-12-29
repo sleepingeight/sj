@@ -95,6 +95,18 @@ func appendStructAt(dst unsafe.Pointer, n int, base unsafe.Pointer,
 	return start + 2, nil
 }
 
+// putKeyWords writes the preloaded key words at base+n. The caller
+// guarantees 32 writable bytes there; at most keyWordLen of them are part of
+// the key.
+func (f *marshalField) putKeyWords(dst unsafe.Pointer, n int) {
+	number.PutLittle64(unsafe.Add(dst, n), f.keyWord0)
+	number.PutLittle64(unsafe.Add(dst, n+8), f.keyWord1)
+	if f.keyWordLen > 16 {
+		number.PutLittle64(unsafe.Add(dst, n+16), f.keyWord2)
+		number.PutLittle64(unsafe.Add(dst, n+24), f.keyWord3)
+	}
+}
+
 // encStructBounded encodes a struct whose maximum encoded size is known. It
 // reserves room once so no buffer flush or growth can occur in the middle of
 // the struct. The sep flag prefixes a comma for slice and array elements.
@@ -266,43 +278,49 @@ func (o *marshalOut) encStruct(base unsafe.Pointer, p *marshalPlan, addrOK bool)
 	for i := range fields {
 		f := &fields[i]
 		fbase := unsafe.Add(base, f.offset)
-		if (f.omitEmpty && isEmptyField(f.plan, fbase)) ||
-			(f.omitZero && isZeroField(f, fbase)) {
-			continue
-		}
-		key := o.keyField(f)
-		fp := f.plan
-		if f.quoted || fp == nil {
-			need := len(key)
-			if cap(o.buf)-n < need {
+		opts := f.opts
+		if opts != 0 {
+			if opts&fieldOmitEmpty != 0 {
+				fp := f.plan
+				if fp.kind == reflect.Pointer || fp.kind == reflect.Interface {
+					if *(*unsafe.Pointer)(fbase) == nil {
+						continue
+					}
+				} else if isEmptyField(fp, fbase) {
+					continue
+				}
+			}
+			if opts&fieldOmitZero != 0 && isZeroField(f, fbase) {
+				continue
+			}
+			if opts&fieldSlow != 0 {
+				key := o.keyField(f)
+				need := len(key)
+				if cap(o.buf)-n < need {
+					o.buf = o.buf[:n]
+					if !o.ensureSlack(need) {
+						return
+					}
+					n = len(o.buf)
+					dst = unsafe.Pointer(unsafe.SliceData(o.buf))
+				}
+				n = appendKeyAt(dst, n, key)
 				o.buf = o.buf[:n]
-				if !o.ensureSlack(need) {
+				o.encStructField(f, fbase, addrOK)
+				if o.err != nil {
 					return
 				}
 				n = len(o.buf)
 				dst = unsafe.Pointer(unsafe.SliceData(o.buf))
+				continue
 			}
-			n = appendKeyAt(dst, n, key)
-			o.buf = o.buf[:n]
-			if f.quoted {
-				if f.quoteKind != 0 {
-					o.encQuotedFast(f, fbase)
-				} else {
-					o.encQuotedReflect(f, fbase)
-				}
-			} else {
-				o.encPlan(fp, fbase, addrOK)
-			}
-			if o.err != nil {
-				return
-			}
-			n = len(o.buf)
-			dst = unsafe.Pointer(unsafe.SliceData(o.buf))
-			continue
 		}
-		// One capacity check covers both the key and a scalar value.
-		need := len(key)
-		switch fp.op {
+		fp := f.plan
+		// One capacity check covers the four key words (32 bytes) and a scalar
+		// value. n advances by keyWordLen, so the bytes between keyWordLen and
+		// 32 are overwritten by the value or left past the final length.
+		need := 32
+		switch f.op {
 		case opString:
 			s := *(*string)(fbase)
 			if len(s) <= 32 {
@@ -315,7 +333,8 @@ func (o *marshalOut) encStruct(base unsafe.Pointer, p *marshalPlan, addrOK bool)
 					n = len(o.buf)
 					dst = unsafe.Pointer(unsafe.SliceData(o.buf))
 				}
-				n = appendKeyAt(dst, n, key)
+				f.putKeyWords(dst, n)
+				n += int(f.keyWordLen)
 				if end := appendStringPlainAt(dst, n, s); end >= 0 {
 					n = end
 					continue
@@ -331,7 +350,8 @@ func (o *marshalOut) encStruct(base unsafe.Pointer, p *marshalPlan, addrOK bool)
 					n = len(o.buf)
 					dst = unsafe.Pointer(unsafe.SliceData(o.buf))
 				}
-				n = appendKeyAt(dst, n, key)
+				f.putKeyWords(dst, n)
+				n += int(f.keyWordLen)
 				o.buf = o.buf[:n]
 				o.writeString(s)
 			}
@@ -345,7 +365,8 @@ func (o *marshalOut) encStruct(base unsafe.Pointer, p *marshalPlan, addrOK bool)
 				n = len(o.buf)
 				dst = unsafe.Pointer(unsafe.SliceData(o.buf))
 			}
-			n = appendKeyAt(dst, n, key)
+			f.putKeyWords(dst, n)
+			n += int(f.keyWordLen)
 			n = appendBoolAt(dst, n, *(*bool)(fbase))
 			continue
 		case opInt:
@@ -358,7 +379,8 @@ func (o *marshalOut) encStruct(base unsafe.Pointer, p *marshalPlan, addrOK bool)
 				n = len(o.buf)
 				dst = unsafe.Pointer(unsafe.SliceData(o.buf))
 			}
-			n = appendKeyAt(dst, n, key)
+			f.putKeyWords(dst, n)
+			n += int(f.keyWordLen)
 			n = appendIntAt(dst, n, loadSigned(fbase, fp.kind))
 			continue
 		case opUint:
@@ -371,7 +393,8 @@ func (o *marshalOut) encStruct(base unsafe.Pointer, p *marshalPlan, addrOK bool)
 				n = len(o.buf)
 				dst = unsafe.Pointer(unsafe.SliceData(o.buf))
 			}
-			n = appendKeyAt(dst, n, key)
+			f.putKeyWords(dst, n)
+			n += int(f.keyWordLen)
 			n = appendUintAt(dst, n, loadUnsigned(fbase, fp.kind))
 			continue
 		case opFloat64:
@@ -389,7 +412,8 @@ func (o *marshalOut) encStruct(base unsafe.Pointer, p *marshalPlan, addrOK bool)
 				n = len(o.buf)
 				dst = unsafe.Pointer(unsafe.SliceData(o.buf))
 			}
-			n = appendKeyAt(dst, n, key)
+			f.putKeyWords(dst, n)
+			n += int(f.keyWordLen)
 			n = appendFloat64At(dst, n, v)
 			continue
 		case opFloat32:
@@ -407,7 +431,8 @@ func (o *marshalOut) encStruct(base unsafe.Pointer, p *marshalPlan, addrOK bool)
 				n = len(o.buf)
 				dst = unsafe.Pointer(unsafe.SliceData(o.buf))
 			}
-			n = appendKeyAt(dst, n, key)
+			f.putKeyWords(dst, n)
+			n += int(f.keyWordLen)
 			n = appendFloat32At(dst, n, v)
 			continue
 		case opStruct:
@@ -419,7 +444,8 @@ func (o *marshalOut) encStruct(base unsafe.Pointer, p *marshalPlan, addrOK bool)
 				n = len(o.buf)
 				dst = unsafe.Pointer(unsafe.SliceData(o.buf))
 			}
-			n = appendKeyAt(dst, n, key)
+			f.putKeyWords(dst, n)
+			n += int(f.keyWordLen)
 			o.buf = o.buf[:n]
 			o.encStruct(fbase, fp, addrOK)
 		case opSlice:
@@ -431,27 +457,52 @@ func (o *marshalOut) encStruct(base unsafe.Pointer, p *marshalPlan, addrOK bool)
 				n = len(o.buf)
 				dst = unsafe.Pointer(unsafe.SliceData(o.buf))
 			}
-			n = appendKeyAt(dst, n, key)
+			f.putKeyWords(dst, n)
+			n += int(f.keyWordLen)
 			o.buf = o.buf[:n]
 			o.encSlice(fbase, fp)
 		case opPointer:
-			if cap(o.buf)-n < need {
-				o.buf = o.buf[:n]
-				if !o.ensureSlack(need) {
-					return
-				}
-				n = len(o.buf)
-				dst = unsafe.Pointer(unsafe.SliceData(o.buf))
-			}
-			n = appendKeyAt(dst, n, key)
-			o.buf = o.buf[:n]
 			ptr := *(*unsafe.Pointer)(fbase)
 			if ptr == nil {
-				o.writeNull()
-			} else {
-				o.encPlan(fp.elemPlan, ptr, true)
+				need += 4
+				if cap(o.buf)-n < need {
+					o.buf = o.buf[:n]
+					if !o.ensureSlack(need) {
+						return
+					}
+					n = len(o.buf)
+					dst = unsafe.Pointer(unsafe.SliceData(o.buf))
+				}
+				f.putKeyWords(dst, n)
+				n += int(f.keyWordLen)
+				number.PutLittle32(unsafe.Add(dst, n), 0x6c6c756e)
+				n += 4
+				continue
 			}
-		case opInterface:
+			ep := fp.elemPlan
+			if ep.op == opString {
+				s := *(*string)(ptr)
+				if len(s) <= 32 {
+					need += len(s) + 2
+					if cap(o.buf)-n < need {
+						o.buf = o.buf[:n]
+						if !o.ensureSlack(need) {
+							return
+						}
+						n = len(o.buf)
+						dst = unsafe.Pointer(unsafe.SliceData(o.buf))
+					}
+					f.putKeyWords(dst, n)
+					n += int(f.keyWordLen)
+					if end := appendStringPlainAt(dst, n, s); end >= 0 {
+						n = end
+						continue
+					}
+					o.buf = o.buf[:n]
+					o.writeString(s)
+					break
+				}
+			}
 			if cap(o.buf)-n < need {
 				o.buf = o.buf[:n]
 				if !o.ensureSlack(need) {
@@ -460,10 +511,51 @@ func (o *marshalOut) encStruct(base unsafe.Pointer, p *marshalPlan, addrOK bool)
 				n = len(o.buf)
 				dst = unsafe.Pointer(unsafe.SliceData(o.buf))
 			}
-			n = appendKeyAt(dst, n, key)
+			f.putKeyWords(dst, n)
+			n += int(f.keyWordLen)
+			o.buf = o.buf[:n]
+			switch ep.op {
+			case opString:
+				o.writeString(*(*string)(ptr))
+			case opInt:
+				o.writeInt(loadSigned(ptr, ep.kind))
+			case opUint:
+				o.writeUint(loadUnsigned(ptr, ep.kind))
+			case opBool:
+				o.writeBool(*(*bool)(ptr))
+			case opStruct:
+				o.encStruct(ptr, ep, true)
+			case opSlice:
+				o.encSlice(ptr, ep)
+			default:
+				o.encPlan(ep, ptr, true)
+			}
+		case opInterface:
+			// A nil interface, empty or not, encodes as null.
+			isNil := *(*unsafe.Pointer)(fbase) == nil
+			if isNil {
+				need += 4
+			}
+			if cap(o.buf)-n < need {
+				o.buf = o.buf[:n]
+				if !o.ensureSlack(need) {
+					return
+				}
+				n = len(o.buf)
+				dst = unsafe.Pointer(unsafe.SliceData(o.buf))
+			}
+			f.putKeyWords(dst, n)
+			n += int(f.keyWordLen)
+			if isNil {
+				number.PutLittle32(unsafe.Add(dst, n), 0x6c6c756e)
+				n += 4
+				continue
+			}
 			o.buf = o.buf[:n]
 			o.encIface(fp, fbase)
 		default:
+			key := o.keyField(f)
+			need = len(key)
 			if cap(o.buf)-n < need {
 				o.buf = o.buf[:n]
 				if !o.ensureSlack(need) {
@@ -512,6 +604,13 @@ func isEmptyField(p *marshalPlan, base unsafe.Pointer) bool {
 	case reflect.Array:
 		return p.arrayLen == 0
 	case reflect.Map:
+		m := *(*unsafe.Pointer)(base)
+		if m == nil {
+			return true
+		}
+		if stringAnyMapFast {
+			return (*runtimeMapHeader)(m).used == 0
+		}
 		rv := reflect.NewAt(p.typ, base).Elem()
 		return rv.Len() == 0
 	case reflect.Slice:

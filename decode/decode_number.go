@@ -54,6 +54,20 @@ func parseInt64EndFast(b []byte, start, n int) (int64, int, bool) {
 			if cnt < 8 {
 				break
 			}
+			if j+8 <= n {
+				word2 := binary.LittleEndian.Uint64(b[j : j+8])
+				non2 := number.MarkNonDigits(word2)
+				cnt2 := 8
+				if non2 != 0 {
+					cnt2 = bits.TrailingZeros64(non2) >> 3
+				}
+				if cnt2 > 0 {
+					mag = mag*number.Pow10Uint64[cnt2] +
+						number.Digits8SWAR(word2<<(64-8*uint(cnt2)))
+					digits += cnt2
+					j += cnt2
+				}
+			}
 		}
 		for j < n {
 			d := b[j]

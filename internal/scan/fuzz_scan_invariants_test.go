@@ -48,33 +48,25 @@ func invCheckScanOptions(f invFailer, b []byte, n int, opts scan.Options) {
 		label += "/unclosed"
 	}
 
-	utf8Err := sj.CodeOf(err) == sj.CodeUTF8
 	if !opts.ValidateUTF8 {
 		if !res.UTF8OK {
 			f.Fatalf("%s: UTF8OK=false without ValidateUTF8; input=%q", label, full)
 		}
 	} else {
-		// The scanner can report a structural error before UTF-8 validation.
-		// UTF8OK=false with a non-UTF-8 error is valid only when the input
-		// itself is not valid UTF-8.
-		if utf8Err && res.UTF8OK {
-			f.Fatalf("%s: UTF-8 error with UTF8OK=true; input=%q err=%v",
-				label, full, err)
+		switch {
+		case err == nil:
+			if !res.UnclosedString && res.UTF8OK != utf8.Valid(full) {
+				f.Fatalf("%s: UTF8OK=%v, want %v; input=%q",
+					label, res.UTF8OK, utf8.Valid(full), full)
+			}
+		case sj.CodeOf(err) == sj.CodeUnclosedString:
+			// The structural error wins. UTF8OK still reports the UTF-8 state
+			// of the input, which may end in a truncated sequence.
+			if res.UTF8OK != acceptsIncompleteTail(full) {
+				f.Fatalf("%s: unclosed UTF8OK=%v, want %v; input=%q",
+					label, res.UTF8OK, acceptsIncompleteTail(full), full)
+			}
 		}
-		if !res.UTF8OK && utf8.Valid(full) {
-			f.Fatalf("%s: UTF8OK=false for valid UTF-8; input=%q err=%v",
-				label, full, err)
-		}
-		if err == nil && !res.UTF8OK {
-			f.Fatalf("%s: success with UTF8OK=false; input=%q", label, full)
-		}
-	}
-
-	if utf8Err {
-		// The reference scanner does not validate UTF-8, so only the index
-		// shape is defined here.
-		invCheckStrictlyIncreasingBelow(f, label+" utf8 error", idx, n)
-		return
 	}
 
 	if err == nil {

@@ -50,24 +50,6 @@ func loadRFC8259Corpus(t *testing.T) []rfcCase {
 	return out
 }
 
-// rfcInvalidUTF8Exceptions lists the JSONTestSuite n_ files where SJ is
-// stricter than encoding/json, as section 8.1 of RFC 8259 specifies. Each file
-// contains invalid UTF-8 inside a string. SJ rejects the document in Valid and
-// in Unmarshal into any and RawMessage. encoding/json accepts the document and
-// substitutes U+FFFD when it unquotes a string.
-var rfcInvalidUTF8Exceptions = map[string]bool{
-	"n_string_UTF-8_invalid_sequence.json":         true,
-	"n_string_UTF8_surrogate_U+D800.json":          true,
-	"n_string_invalid_utf-8.json":                  true,
-	"n_string_iso_latin_1.json":                    true,
-	"n_string_lone_utf8_continuation_byte.json":    true,
-	"n_string_not_in_unicode_range.json":           true,
-	"n_string_overlong_sequence_2_bytes.json":      true,
-	"n_string_overlong_sequence_6_bytes.json":      true,
-	"n_string_overlong_sequence_6_bytes_null.json": true,
-	"n_string_truncated-utf-8.json":                true,
-}
-
 // rfcEqualJSON compares two decoded JSON values and treats NaN as equal to
 // NaN. JSON input cannot produce NaN, but the helper keeps arbitrary float
 // values safe and normalizes numeric equality through float64 comparison.
@@ -112,14 +94,16 @@ func rfcEqualJSON(a, b any) bool {
 
 // TestRFC8259JSONTestSuite checks the JSONTestSuite verdicts. Valid and
 // Unmarshal into json.RawMessage must accept y_ files. Valid and Unmarshal into
-// json.RawMessage and any must reject n_ files. i_ files have no verdict, but
-// Valid must agree with Unmarshal into json.RawMessage. For every file, Valid
-// must agree with Unmarshal success. The exception is a y_ document whose
-// number literal overflows float64. For that document, Unmarshal into any
-// fails with a number-out-of-range error, exactly as encoding/json does.
+// json.RawMessage and any must reject n_ files, except the ten files that hold
+// invalid UTF-8 inside a string: encoding/json accepts those and replaces the
+// invalid bytes with U+FFFD, and SJ does the same. i_ files have no verdict,
+// but Valid must agree with Unmarshal into json.RawMessage. For every file,
+// Valid must agree with Unmarshal success. The exception is a y_ document
+// whose number literal overflows float64. For that document, Unmarshal into
+// any fails with a number-out-of-range error, exactly as encoding/json does.
 func TestRFC8259JSONTestSuite(t *testing.T) {
 	cases := loadRFC8259Corpus(t)
-	var yCount, nCount, iCount int
+	var yCount, nCount, iCount, nAcceptedInvalidUTF8 int
 	var yOverflow []string
 	for _, tc := range cases {
 		data := tc.data
@@ -161,7 +145,14 @@ func TestRFC8259JSONTestSuite(t *testing.T) {
 		case 'n':
 			nCount++
 			if valid {
-				t.Errorf("%s: Valid=true, want false", tc.name)
+				if !fastInvalidUTF8RFC[tc.name] || !stdjson.Valid(data) {
+					t.Errorf("%s: Valid=true, want false", tc.name)
+				}
+				if rawErr != nil || anyErr != nil {
+					t.Errorf("%s: accepted document failed: raw=%v any=%v", tc.name, rawErr, anyErr)
+				}
+				nAcceptedInvalidUTF8++
+				continue
 			}
 			if rawErr == nil {
 				t.Errorf("%s: Unmarshal(RawMessage) succeeded, want error", tc.name)
@@ -182,23 +173,23 @@ func TestRFC8259JSONTestSuite(t *testing.T) {
 		t.Fatalf("corpus counts y=%d n=%d i=%d, want y=103 n=201 i=14",
 			yCount, nCount, iCount)
 	}
+	if nAcceptedInvalidUTF8 != len(fastInvalidUTF8RFC) {
+		t.Fatalf("accepted %d invalid-UTF-8 n_ files, want %d",
+			nAcceptedInvalidUTF8, len(fastInvalidUTF8RFC))
+	}
 	t.Logf("y float64-overflow numbers rejected into any (same as encoding/json): %v",
 		yOverflow)
 }
 
 // TestEncodingJSONParityRFC compares SJ with encoding/json on every
 // JSONTestSuite file for Unmarshal into any, Unmarshal into RawMessage, and
-// Valid. The only allowed differences are the ten invalid UTF-8 n_ files,
-// where SJ is stricter than encoding/json, as section 8.1 of RFC 8259
-// specifies.
+// Valid. SJ must agree with encoding/json on every file.
 func TestEncodingJSONParityRFC(t *testing.T) {
 	cases := loadRFC8259Corpus(t)
-	seenExceptions := map[string]bool{}
 	var mismatches int
 
 	for _, tc := range cases {
 		data := tc.data
-		exception := rfcInvalidUTF8Exceptions[tc.name]
 
 		// Unmarshal into any: error presence and decoded value parity.
 		var sjAny, stdAny any
@@ -206,12 +197,8 @@ func TestEncodingJSONParityRFC(t *testing.T) {
 		stdErr := stdjson.Unmarshal(data, &stdAny)
 		switch {
 		case (sjErr == nil) != (stdErr == nil):
-			if exception && sjErr != nil && stdErr == nil {
-				seenExceptions[tc.name] = true
-			} else {
-				mismatches++
-				t.Errorf("%s: Unmarshal(any) err: sj=%v, std=%v", tc.name, sjErr, stdErr)
-			}
+			mismatches++
+			t.Errorf("%s: Unmarshal(any) err: sj=%v, std=%v", tc.name, sjErr, stdErr)
 		case sjErr == nil && !rfcEqualJSON(sjAny, stdAny):
 			mismatches++
 			t.Errorf("%s: Unmarshal(any): sj=%#v, std=%#v", tc.name, sjAny, stdAny)
@@ -223,13 +210,9 @@ func TestEncodingJSONParityRFC(t *testing.T) {
 		stdRawErr := stdjson.Unmarshal(data, &stdRaw)
 		switch {
 		case (sjRawErr == nil) != (stdRawErr == nil):
-			if exception && sjRawErr != nil && stdRawErr == nil {
-				seenExceptions[tc.name] = true
-			} else {
-				mismatches++
-				t.Errorf("%s: Unmarshal(RawMessage) err: sj=%v, std=%v",
-					tc.name, sjRawErr, stdRawErr)
-			}
+			mismatches++
+			t.Errorf("%s: Unmarshal(RawMessage) err: sj=%v, std=%v",
+				tc.name, sjRawErr, stdRawErr)
 		case sjRawErr == nil && !bytes.Equal(sjRaw, stdRaw):
 			mismatches++
 			t.Errorf("%s: Unmarshal(RawMessage): sj=%q, std=%q", tc.name, sjRaw, stdRaw)
@@ -238,25 +221,12 @@ func TestEncodingJSONParityRFC(t *testing.T) {
 		// Valid parity.
 		sjValid, stdValid := sjjson.Valid(data), stdjson.Valid(data)
 		if sjValid != stdValid {
-			if exception && !sjValid && stdValid {
-				seenExceptions[tc.name] = true
-			} else {
-				mismatches++
-				t.Errorf("%s: Valid: sj=%v, std=%v", tc.name, sjValid, stdValid)
-			}
+			mismatches++
+			t.Errorf("%s: Valid: sj=%v, std=%v", tc.name, sjValid, stdValid)
 		}
-	}
-	if len(seenExceptions) != len(rfcInvalidUTF8Exceptions) {
-		for name := range rfcInvalidUTF8Exceptions {
-			if !seenExceptions[name] {
-				t.Errorf("documented exception %s did not differ from encoding/json", name)
-			}
-		}
-		t.Errorf("observed %d documented exceptions, want %d",
-			len(seenExceptions), len(rfcInvalidUTF8Exceptions))
 	}
 	if mismatches != 0 {
-		t.Fatalf("%d unexpected encoding/json parity mismatches", mismatches)
+		t.Fatalf("%d encoding/json parity mismatches", mismatches)
 	}
 }
 

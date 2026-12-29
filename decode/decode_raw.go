@@ -1295,7 +1295,8 @@ func decodeDirectStructCanonicalSlice(
 				if bodyLen == 0 {
 					*(*string)(dst) = ""
 				} else {
-					*(*string)(dst) = unsafe.String((*byte)(ap), bodyLen)
+					arena = it.fixUTF8Buf(arena, base)
+					*(*string)(dst) = bytesToStringView(arena[base:])
 				}
 				p = valPos + 2
 			default:
@@ -1531,12 +1532,14 @@ func decodeDirectStructSliceGeneric(
 				} else if fi := elemPlan.lookupField(keyBytes); fi >= 0 {
 					field = fi
 				}
+				rawKey := true
 				if field < 0 && !it.noBackslash && hasBackslash(keyBytes) {
 					var err error
 					keyBytes, err = it.decodeStringBytesAt(keyPos)
 					if err != nil {
 						return 0, err
 					}
+					rawKey = false
 					if nfields <= 8 {
 						for fi := range fields {
 							if equalStringBytes(fields[fi].name, keyBytes) {
@@ -1548,8 +1551,15 @@ func decodeDirectStructSliceGeneric(
 						field = fi
 					}
 				}
-				if field < 0 {
-					field = lookupFoldedField(fields, keyBytes)
+				if field < 0 && rawKey && keyLen <= 8 && rawStart+8 <= len(b) {
+					w := binary.LittleEndian.Uint64(b[rawStart:rawStart+8]) & lowByteMask[keyLen]
+					if fw, ok := foldedKeyWord(w, keyLen); ok {
+						field = elemPlan.lookupFoldedWord(fw, keyLen)
+						rawKey = false
+					}
+				}
+				if field < 0 && rawKey {
+					field = elemPlan.lookupFolded(keyBytes)
 				}
 			}
 			if field < 0 {
@@ -1622,7 +1632,8 @@ func decodeDirectStructSliceGeneric(
 								}
 								if !hasBs {
 									arena = arena[:base+bodyLen]
-									*(*string)(dst) = unsafe.String((*byte)(ap), bodyLen)
+									arena = it.fixUTF8Buf(arena, base)
+									*(*string)(dst) = bytesToStringView(arena[base:])
 									p = valPos + 2
 									continue
 								}

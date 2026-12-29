@@ -4,6 +4,7 @@ import (
 	"unsafe"
 
 	"github.com/sleepingeight/sj/internal/number"
+	sjutf8 "github.com/sleepingeight/sj/internal/utf8"
 )
 
 // writeMapKey writes a quoted string key followed by ':'. It writes a comma
@@ -25,6 +26,7 @@ func (o *marshalOut) writeMapKey(k string, first bool) {
 	src := unsafe.Pointer(unsafe.StringData(k))
 	q := unsafe.Add(dst, 1)
 	plain := true
+	hi := false
 	switch {
 	case l >= 8:
 		var prev uint64
@@ -35,6 +37,7 @@ func (o *marshalOut) writeMapKey(k string, first bool) {
 				plain = false
 				break
 			}
+			hi = hi || w&swarHighs != 0
 			number.PutLittle64(unsafe.Add(q, i), w)
 			if i != 0 && prev&swarHighs != 0 && u2028MaskWord(prev, w) != 0 {
 				plain = false
@@ -49,6 +52,7 @@ func (o *marshalOut) writeMapKey(k string, first bool) {
 				}
 			} else {
 				tail := number.LoadLittle64(unsafe.Add(src, l-8))
+				hi = hi || tail&swarHighs != 0
 				if hasEscapeWord(tail) != 0 {
 					plain = false
 				} else if (prev|tail)&swarHighs != 0 {
@@ -66,7 +70,8 @@ func (o *marshalOut) writeMapKey(k string, first bool) {
 		l0 := number.LoadLittle32(src)
 		l1 := number.LoadLittle32(unsafe.Add(src, l-4))
 		w := uint64(l0) | uint64(l1)<<32
-		if hasEscapeWord(w) != 0 || w&swarHighs != 0 && hasU2028Span8(l0, l1, l) {
+		hi = w&swarHighs != 0
+		if hasEscapeWord(w) != 0 || hi && hasU2028Span8(l0, l1, l) {
 			plain = false
 		} else {
 			number.PutLittle32(q, l0)
@@ -81,6 +86,9 @@ func (o *marshalOut) writeMapKey(k string, first bool) {
 			}
 			*(*byte)(unsafe.Add(q, i)) = b
 		}
+	}
+	if plain && hi && !o.fastStrings && !sjutf8.ValidString(k) {
+		plain = false
 	}
 	if !plain {
 		o.buf = o.buf[:m]
@@ -134,7 +142,8 @@ func (o *marshalOut) writeMapKeyHot(k string, first bool) bool {
 		l1 := number.LoadLittle32(unsafe.Add(src, l-4))
 		w := uint64(l0) | uint64(l1)<<32
 		if hasEscapeWord(w) != 0 ||
-			w&swarHighs != 0 && hasU2028Span8(l0, l1, l) {
+			w&swarHighs != 0 &&
+				(hasU2028Span8(l0, l1, l) || !o.fastStrings && !sjutf8.ValidString(k)) {
 			return false
 		}
 		number.PutLittle32(q, l0)
@@ -144,7 +153,9 @@ func (o *marshalOut) writeMapKeyHot(k string, first bool) bool {
 			w0 := number.LoadLittle64(src)
 			w1 := number.LoadLittle64(unsafe.Add(src, l-8))
 			if hasEscapeWord(w0)|hasEscapeWord(w1) != 0 ||
-				(w0|w1)&swarHighs != 0 && hasU2028Span16(w0, w1, l) {
+				(w0|w1)&swarHighs != 0 &&
+					(hasU2028Span16(w0, w1, l) ||
+						!o.fastStrings && !sjutf8.ValidString(k)) {
 				return false
 			}
 			number.PutLittle64(q, w0)
@@ -158,7 +169,9 @@ func (o *marshalOut) writeMapKeyHot(k string, first bool) bool {
 		esc := hasEscapeWord(w0) | hasEscapeWord(w1) |
 			hasEscapeWord(w2) | hasEscapeWord(w3)
 		hi := (w0 | w1 | w2 | w3) & swarHighs
-		if esc != 0 || hi != 0 && hasU2028Span32(w0, w1, w2, w3, l) {
+		if esc != 0 || hi != 0 &&
+			(hasU2028Span32(w0, w1, w2, w3, l) ||
+				!o.fastStrings && !sjutf8.ValidString(k)) {
 			return false
 		}
 		number.PutLittle64(q, w0)
@@ -205,7 +218,8 @@ func (o *marshalOut) writeString(s string) {
 			w1 := number.LoadLittle64(unsafe.Add(src, n-8))
 			esc := hasEscapeWord(w0) | hasEscapeWord(w1)
 			hi := (w0 | w1) & swarHighs
-			if esc == 0 && (hi == 0 || !hasU2028Span16(w0, w1, n)) {
+			if esc == 0 && (hi == 0 ||
+				!hasU2028Span16(w0, w1, n) && sjutf8.ValidString(s)) {
 				*(*byte)(dst) = '"'
 				q := unsafe.Add(dst, 1)
 				number.PutLittle64(q, w0)
@@ -222,7 +236,8 @@ func (o *marshalOut) writeString(s string) {
 			esc := hasEscapeWord(w0) | hasEscapeWord(w1)
 			esc |= hasEscapeWord(w2) | hasEscapeWord(w3)
 			hi := (w0 | w1 | w2 | w3) & swarHighs
-			if esc == 0 && (hi == 0 || !hasU2028Span32(w0, w1, w2, w3, n)) {
+			if esc == 0 && (hi == 0 ||
+				!hasU2028Span32(w0, w1, w2, w3, n) && sjutf8.ValidString(s)) {
 				*(*byte)(dst) = '"'
 				q := unsafe.Add(dst, 1)
 				number.PutLittle64(q, w0)
@@ -239,7 +254,8 @@ func (o *marshalOut) writeString(s string) {
 			w := uint64(l0) | uint64(l1)<<32
 			esc := hasEscapeWord(w)
 			hi := w & swarHighs
-			if esc == 0 && (hi == 0 || !hasU2028Span8(l0, l1, n)) {
+			if esc == 0 && (hi == 0 ||
+				!hasU2028Span8(l0, l1, n) && sjutf8.ValidString(s)) {
 				*(*byte)(dst) = '"'
 				q := unsafe.Add(dst, 1)
 				number.PutLittle32(q, l0)
@@ -282,9 +298,14 @@ func (o *marshalOut) writeString(s string) {
 	var prevE2 uint64
 	var i int
 	var q unsafe.Pointer
+	validated := false
 	if (w0&w1&w2&w3)&swarHighs == swarHighs {
 		// Every byte is non-ASCII, so no byte can need an escape. The code checks
-		// only for a U+2028 or U+2029 start.
+		// only for a U+2028 or U+2029 start and for valid UTF-8.
+		if !sjutf8.ValidString(s) {
+			goto slowLongFull
+		}
+		validated = true
 		e0 := hasByteWord(w0, 0xe2)
 		e1 := hasByteWord(w1, 0xe2)
 		e2 := hasByteWord(w2, 0xe2)
@@ -306,6 +327,10 @@ func (o *marshalOut) writeString(s string) {
 			goto slowLong
 		}
 		if (w0|w1|w2|w3)&swarHighs != 0 {
+			if !sjutf8.ValidString(s) {
+				goto slowLongFull
+			}
+			validated = true
 			if hasByteWord(w0, 0xe2) != 0 {
 				u19 |= u2028MaskWord(w0, w1)
 			}
@@ -341,6 +366,12 @@ func (o *marshalOut) writeString(s string) {
 			}
 			prevE2 = 0
 		} else {
+			if !validated {
+				if !sjutf8.ValidString(s) {
+					goto slowLongFull
+				}
+				validated = true
+			}
 			// A block of only non-ASCII bytes cannot contain an ASCII escape byte, so the
 			// code skips its escape probes. Every byte of every word must have its high
 			// bit set for that to hold.
@@ -377,6 +408,12 @@ func (o *marshalOut) writeString(s string) {
 	}
 	for ; i+8 <= n; i += 8 {
 		x := number.LoadLittle64(unsafe.Add(src, i))
+		if x&swarHighs != 0 && !validated {
+			if !sjutf8.ValidString(s) {
+				goto slowLongFull
+			}
+			validated = true
+		}
 		if x&swarHighs != swarHighs && hasEscapeWord(x) != 0 {
 			goto slowLong
 		}
@@ -393,6 +430,11 @@ func (o *marshalOut) writeString(s string) {
 		}
 	} else {
 		tail := number.LoadLittle64(unsafe.Add(src, n-8))
+		if tail&swarHighs != 0 && !validated {
+			if !sjutf8.ValidString(s) {
+				goto slowLongFull
+			}
+		}
 		if tail&swarHighs != swarHighs && hasEscapeWord(tail) != 0 {
 			goto slowLong
 		}
@@ -412,8 +454,24 @@ func (o *marshalOut) writeString(s string) {
 	*(*byte)(unsafe.Add(dst, n+1)) = '"'
 	o.buf = o.buf[:m+n+2]
 	return
+slowLongFull:
+	// The string holds invalid UTF-8, so the slow path must replace the bad
+	// bytes with U+FFFD. Nothing is committed yet, so it starts over at byte 0.
+	o.buf = appendJSONStringLongFromState(o.buf, unsafe.Slice(unsafe.StringData(s), n),
+		o.escapeHTML, 0, false)
+	return
 slowLong:
-	o.buf = appendJSONStringStringBig(o.buf, s, o.escapeHTML)
+	pos := i
+	if u19 != 0 {
+		// A U+2028 or U+2029 sequence in the copied prefix needs an escape too.
+		pos = 0
+	} else if prevE2 != 0 && pos >= 8 {
+		// A U+2028 or U+2029 sequence may start in the previous word and run
+		// into the word that stopped the scan.
+		pos -= 8
+	}
+	o.buf = appendJSONStringLongFromState(o.buf, unsafe.Slice(unsafe.StringData(s), n),
+		o.escapeHTML, pos, validated)
 }
 
 // appendStringPlainAt writes s as a quoted JSON string at base+n when s is at
@@ -437,7 +495,8 @@ func appendStringPlainAt(base unsafe.Pointer, n int, s string) int {
 		w1 := number.LoadLittle64(unsafe.Add(src, l-8))
 		esc := hasEscapeWord(w0) | hasEscapeWord(w1)
 		hi := (w0 | w1) & swarHighs
-		if esc != 0 || hi != 0 && hasU2028Span16(w0, w1, l) {
+		if esc != 0 || hi != 0 &&
+			(hasU2028Span16(w0, w1, l) || !sjutf8.ValidString(s)) {
 			return -1
 		}
 		*(*byte)(dst) = '"'
@@ -454,7 +513,8 @@ func appendStringPlainAt(base unsafe.Pointer, n int, s string) int {
 		esc := hasEscapeWord(w0) | hasEscapeWord(w1)
 		esc |= hasEscapeWord(w2) | hasEscapeWord(w3)
 		hi := (w0 | w1 | w2 | w3) & swarHighs
-		if esc != 0 || hi != 0 && hasU2028Span32(w0, w1, w2, w3, l) {
+		if esc != 0 || hi != 0 &&
+			(hasU2028Span32(w0, w1, w2, w3, l) || !sjutf8.ValidString(s)) {
 			return -1
 		}
 		*(*byte)(dst) = '"'
@@ -469,7 +529,8 @@ func appendStringPlainAt(base unsafe.Pointer, n int, s string) int {
 		l0 := number.LoadLittle32(src)
 		l1 := number.LoadLittle32(unsafe.Add(src, l-4))
 		w := uint64(l0) | uint64(l1)<<32
-		if hasEscapeWord(w) != 0 || w&swarHighs != 0 && hasU2028Span8(l0, l1, l) {
+		if hasEscapeWord(w) != 0 ||
+			w&swarHighs != 0 && (hasU2028Span8(l0, l1, l) || !sjutf8.ValidString(s)) {
 			return -1
 		}
 		*(*byte)(dst) = '"'

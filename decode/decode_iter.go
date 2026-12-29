@@ -49,12 +49,48 @@ type iterator struct {
 	scratch     []byte
 	viewScratch []byte
 	noBackslash bool
-	safeState   uint8
-	lastEndKey  uint32
-	lastEndPos  uint32
-	decodeCache *decodePlanStore
-	scalarKind  uint8
-	scalarVal   uint64
+	// fixUTF8 marks a document whose bytes hold invalid UTF-8. String
+	// materialization then replaces invalid bytes with U+FFFD, as
+	// encoding/json does. Valid documents keep the flag false and pay no
+	// validation cost.
+	fixUTF8 bool
+	// arrMeta records the extent of each non-empty container recorded by the
+	// last syntax walk. Entry i packs the structural index of the container's
+	// opening bracket in the high 32 bits and the index of its closing bracket
+	// in the low 32 bits. Entries are in opening-bracket order, so a lookup is
+	// a cursor scan with a binary-search fallback. The scratch belongs to the
+	// parser and is reset, not cleared, on every document reset.
+	arrMeta   []uint64
+	arrCount  []uint32
+	arrCursor int
+	// arrEntry is the per-depth scratch of the syntax walk's container
+	// recording. It holds the arrMeta index of the container open at a depth.
+	// It lives here rather than on the walk's stack so the walk keeps its
+	// register budget when recording is off. Documents nested deeper than
+	// len(arrEntry) use the heap table.
+	arrEntry     [64]uint32
+	arrEntryHeap []uint32
+	// arrDepthCount holds the running element or member count of the
+	// container open at a depth, for the inline depth range. The walk writes
+	// it into arrCount when the container closes.
+	arrDepthCount [64]uint32
+	safeState     uint8
+	// noArrMeta tells the syntax walk that the decode will not consult the
+	// array lengths, as when the whole root value goes to a raw hook.
+	noArrMeta bool
+	// buildMetaOnCount tells containerCountAt to record the container extents
+	// from the structural index on the first miss. The validating any-target
+	// path decodes without the syntax walk, so its counts would otherwise
+	// rescan nested subtrees.
+	buildMetaOnCount bool
+	// metaFromIndex records that the extent table was built or attempted from
+	// the structural index for this document.
+	metaFromIndex bool
+	lastEndKey    uint32
+	lastEndPos    uint32
+	decodeCache   *decodePlanStore
+	scalarKind    uint8
+	scalarVal     uint64
 	// streaming marks a view into a larger stream. The input tail is not the
 	// end of the document in that view.
 	streaming bool
@@ -118,6 +154,258 @@ func (it *iterator) dead(code sj.Code, offset int64) error {
 // document, excluding the two trailing sentinels.
 func (it *iterator) count() int { return it.idxLen }
 
+// arrEntrySlot returns the per-depth scratch slot that holds the arrMeta
+// index of the container open at depth. Depth starts at 1.
+func (it *iterator) arrEntrySlot(depth int) *uint32 {
+	if depth < len(it.arrEntry) {
+		return &it.arrEntry[depth]
+	}
+	d := depth - len(it.arrEntry)
+	if d >= cap(it.arrEntryHeap) {
+		grow := make([]uint32, d+1, (d+1)*2)
+		copy(grow, it.arrEntryHeap)
+		it.arrEntryHeap = grow
+	} else if d >= len(it.arrEntryHeap) {
+		it.arrEntryHeap = it.arrEntryHeap[:d+1]
+	}
+	return &it.arrEntryHeap[d]
+}
+
+// beginContainerMeta starts a container-end entry for the non-empty container
+// whose opening bracket is at structural index open. closeContainerMeta stores
+// the index of its closing bracket. Both belong to the syntax walk and record
+// every container of the document, so a skipped or counted subtree needs no
+// rescan of its tokens.
+func (it *iterator) beginContainerMeta(depth, open int) {
+	it.arrMeta = append(it.arrMeta, uint64(uint32(open))<<32)
+	it.arrCount = append(it.arrCount, 0)
+	*it.arrEntrySlot(depth) = uint32(len(it.arrMeta) - 1)
+}
+
+// closeContainerMeta stores the closing-bracket index of the container at
+// depth in its arrMeta entry.
+func (it *iterator) closeContainerMeta(depth, close int) {
+	it.arrMeta[*it.arrEntrySlot(depth)] |= uint64(uint32(close))
+}
+
+// containerEntryAt returns the arrMeta entry index and the closing-bracket
+// structural index that the syntax walk recorded for the container whose
+// opening bracket is at structural index pos. ok is false when no end was
+// recorded at that position. Decoding asks in near token order, so the cursor
+// answers a forward query by scanning and a backward query by binary search
+// without rewinding the cursor.
+func (it *iterator) containerEntryAt(pos int) (int, int, bool) {
+	metas := it.arrMeta
+	if len(metas) == 0 {
+		return 0, 0, false
+	}
+	key := uint64(uint32(pos))
+	i := it.arrCursor
+	if i < len(metas) && metas[i]>>32 <= key {
+		for i < len(metas) && metas[i]>>32 < key {
+			i++
+		}
+	} else {
+		lo, hi := 0, min(i, len(metas))
+		for lo < hi {
+			mid := int(uint(lo+hi) >> 1)
+			if metas[mid]>>32 < key {
+				lo = mid + 1
+			} else {
+				hi = mid
+			}
+		}
+		i = lo
+	}
+	if i < len(metas) && metas[i]>>32 == key {
+		it.arrCursor = i + 1
+		if end := uint32(metas[i]); end != 0 {
+			return i, int(end), true
+		}
+	}
+	return 0, 0, false
+}
+
+// containerCountAt returns the exact top-level element or member count that
+// the syntax walk recorded for the container whose opening bracket is at
+// structural index pos. ok is false when no container meta was recorded for
+// that position.
+func (it *iterator) containerCountAt(pos int) (int, bool) {
+	if it.buildMetaOnCount && !it.metaFromIndex {
+		it.buildMetaOnCount = false
+		it.recordContainerMetaFromIndex()
+	}
+	entry, _, ok := it.containerEntryAt(pos)
+	if !ok {
+		return 0, false
+	}
+	return int(it.arrCount[entry]), true
+}
+
+// recordContainerMetaFromIndex records the closing-bracket index and the
+// top-level element or member count of every container in one pass over the
+// structural index. The syntax walk records the same table as it validates.
+// The validating any-target path skips that walk, so it builds the table here
+// on the first count lookup and counts nested containers in O(1) instead of
+// rescanning each subtree. A document that does not end exactly at the last
+// structural index clears the table: lookups then fall back to scanning.
+func (it *iterator) recordContainerMetaFromIndex() {
+	it.metaFromIndex = true
+	it.arrMeta = it.arrMeta[:0]
+	it.arrCount = it.arrCount[:0]
+	it.arrCursor = 0
+	total := it.idxLen
+	if total <= 0 {
+		return
+	}
+	idxp := unsafe.Pointer(unsafe.SliceData(it.idx))
+	bp := unsafe.Pointer(unsafe.SliceData(it.b))
+	base := int(it.base)
+	n := it.n
+	get := func(p int) (byte, bool) {
+		if p < 0 || p >= total {
+			return 0, false
+		}
+		off := int(*(*uint32)(unsafe.Add(idxp, uintptr(p)*4))) - base
+		if uint(off) >= uint(n) {
+			return 0, false
+		}
+		return *(*byte)(unsafe.Add(bp, uintptr(off))), true
+	}
+	clearTable := func() {
+		it.arrMeta = it.arrMeta[:0]
+		it.arrCount = it.arrCount[:0]
+		it.arrCursor = 0
+	}
+	var entryStack []uint32
+	var countStack []uint32
+	var kindStack []bool
+	pos := 0
+	depth := 0
+	for {
+		// Parse one value that starts at pos.
+		c, ok := get(pos)
+		if !ok {
+			clearTable()
+			return
+		}
+		switch c {
+		case '"':
+			pos += 2
+		case 't', 'f', 'n', '-', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9':
+			pos++
+		case '{', '[':
+			depth++
+			entryStack = append(entryStack, uint32(len(it.arrMeta)))
+			it.arrMeta = append(it.arrMeta, uint64(uint32(pos))<<32)
+			it.arrCount = append(it.arrCount, 0)
+			countStack = append(countStack, 0)
+			kindStack = append(kindStack, c == '[')
+			pos++
+			d, ok := get(pos)
+			if !ok {
+				clearTable()
+				return
+			}
+			if (c == '{' && d == '}') || (c == '[' && d == ']') {
+				idx := entryStack[depth-1]
+				it.arrMeta[idx] |= uint64(uint32(pos))
+				it.arrCount[idx] = 0
+				depth--
+				entryStack = entryStack[:depth]
+				countStack = countStack[:depth]
+				kindStack = kindStack[:depth]
+				pos++
+				// Fall through to the after-value handling for the parent.
+			} else {
+				if c == '{' {
+					if d != '"' {
+						clearTable()
+						return
+					}
+					pos += 2
+					cc, ok := get(pos)
+					if !ok || cc != ':' {
+						clearTable()
+						return
+					}
+					pos++
+				}
+				continue
+			}
+		default:
+			clearTable()
+			return
+		}
+		// A value ended at pos. Count it in its container and advance.
+		for {
+			if depth == 0 {
+				if pos != total {
+					clearTable()
+				}
+				return
+			}
+			countStack[depth-1]++
+			sc, ok := get(pos)
+			if !ok {
+				clearTable()
+				return
+			}
+			if sc == '}' || sc == ']' {
+				if (sc == '}') == kindStack[depth-1] {
+					clearTable()
+					return
+				}
+				idx := entryStack[depth-1]
+				it.arrMeta[idx] |= uint64(uint32(pos))
+				it.arrCount[idx] = countStack[depth-1]
+				depth--
+				entryStack = entryStack[:depth]
+				countStack = countStack[:depth]
+				kindStack = kindStack[:depth]
+				pos++
+				continue
+			}
+			if sc != ',' {
+				clearTable()
+				return
+			}
+			pos++
+			if !kindStack[depth-1] {
+				// Object member: a key string, ':', then the value.
+				kc, ok := get(pos)
+				if !ok || kc != '"' {
+					clearTable()
+					return
+				}
+				pos += 2
+				cc, ok := get(pos)
+				if !ok || cc != ':' {
+					clearTable()
+					return
+				}
+				pos++
+			}
+			break
+		}
+	}
+}
+
+// arrayLenAt returns the recorded element count of the array whose opening
+// bracket is at structural index pos, or 0 when no count was recorded there.
+func (it *iterator) arrayLenAt(pos int) int {
+	n, _ := it.containerCountAt(pos)
+	return n
+}
+
+// objectLenAt returns the recorded top-level member count of the object whose
+// opening brace is at structural index pos, or 0 when no count was recorded
+// there.
+func (it *iterator) objectLenAt(pos int) int {
+	n, _ := it.containerCountAt(pos)
+	return n
+}
+
 // at returns the byte offset of structural index entry i.
 func (it *iterator) at(i int) int {
 	if uint(i) >= uint(it.idxLen) {
@@ -169,6 +457,13 @@ func (it *iterator) reset(b []byte, n int, idx []uint32, maxDepth uint32) {
 	it.lastEndKey = 0
 	it.lastEndPos = 0
 	it.noBackslash = false
+	it.fixUTF8 = false
+	it.arrMeta = it.arrMeta[:0]
+	it.arrCount = it.arrCount[:0]
+	it.arrCursor = 0
+	it.noArrMeta = false
+	it.buildMetaOnCount = false
+	it.metaFromIndex = false
 	it.scalarKind = scalarNone
 	it.scalarVal = 0
 }
@@ -204,6 +499,13 @@ func (it *iterator) resetView(b []byte, n int, idx []uint32, base uint32, maxDep
 	it.lastEndKey = 0
 	it.lastEndPos = 0
 	it.noBackslash = false
+	it.fixUTF8 = false
+	it.arrMeta = it.arrMeta[:0]
+	it.arrCount = it.arrCount[:0]
+	it.arrCursor = 0
+	it.noArrMeta = false
+	it.buildMetaOnCount = false
+	it.metaFromIndex = false
 	it.scalarKind = scalarNone
 	it.scalarVal = 0
 }
@@ -240,6 +542,12 @@ func (it *iterator) skipValue(pos int) (int, error) {
 func (it *iterator) skipContainer(pos int) (int, error) {
 	if it.lastEndKey != 0 && it.lastEndKey == uint32(pos+1) {
 		return int(it.lastEndPos), nil
+	}
+	if _, end, ok := it.containerEntryAt(pos); ok {
+		next := end + 1
+		it.lastEndKey = uint32(pos + 1)
+		it.lastEndPos = uint32(next)
+		return next, nil
 	}
 	count := it.idxLen
 	idxp := unsafe.Pointer(unsafe.SliceData(it.idx))

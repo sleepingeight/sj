@@ -8,7 +8,6 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-	"unicode/utf8"
 
 	"pgregory.net/rapid"
 
@@ -78,10 +77,10 @@ func odHasLoneSurrogateEscape(b []byte) bool {
 }
 
 // odKnownDivergence reports whether sj/json is stricter than encoding/json
-// for invalid UTF-8, lone surrogate escapes, a BOM prefix, or numbers outside
+// for lone surrogate escapes, a BOM prefix, or numbers outside
 // the float64 range.
 func odKnownDivergence(data []byte) bool {
-	if !utf8.Valid(data) || odHasBOM(data) || odHasLoneSurrogateEscape(data) {
+	if odHasBOM(data) || odHasLoneSurrogateEscape(data) {
 		return true
 	}
 	if !stdjson.Valid(data) {

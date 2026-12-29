@@ -17,7 +17,8 @@ import (
 
 // escapeRef mirrors the JSON string escape rules that the library documents.
 // The code escapes '"', '\\', control bytes below 0x20, '<', '>', '&',
-// U+2028, and U+2029. It copies other bytes unchanged.
+// U+2028, and U+2029. It replaces each invalid UTF-8 byte with U+FFFD, as
+// encoding/json does, and copies other bytes unchanged.
 func escapeRef(s []byte) []byte {
 	const hex = "0123456789abcdef"
 	out := []byte{'"'}
@@ -48,10 +49,21 @@ func escapeRef(s []byte) []byte {
 			switch {
 			case c < 0x20:
 				out = append(out, '\\', 'u', '0', '0', hex[c>>4], hex[c&0xf])
-			case c == 0xe2 && i+2 < len(s) && s[i+1] == 0x80 &&
-				(s[i+2] == 0xa8 || s[i+2] == 0xa9):
-				out = append(out, '\\', 'u', '2', '0', '2', '8'+(s[i+2]&1))
-				i += 2
+			case c >= 0x80:
+				r, size := utf8.DecodeRune(s[i:])
+				switch {
+				case r == utf8.RuneError && size == 1:
+					out = append(out, 0xef, 0xbf, 0xbd)
+				case r == '\u2028':
+					out = append(out, '\\', 'u', '2', '0', '2', '8')
+					i += size - 1
+				case r == '\u2029':
+					out = append(out, '\\', 'u', '2', '0', '2', '9')
+					i += size - 1
+				default:
+					out = append(out, s[i:i+size]...)
+					i += size - 1
+				}
 			default:
 				out = append(out, c)
 			}
@@ -201,9 +213,6 @@ func FuzzMarshalStrings(f *testing.F) {
 		}
 		if string(gotBytes) != wantBytes {
 			t.Fatalf("Marshal([]byte %q) = %q, want %q", data, gotBytes, wantBytes)
-		}
-		if !utf8.Valid(data) {
-			return
 		}
 		checkAgainstStdlib(t, "string", s, got)
 		values := chunks(data)

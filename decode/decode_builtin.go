@@ -107,7 +107,7 @@ func decodeStringInto(v jsonValue, dst *string) error {
 	bodyStart := start + 1
 	bodyLen := end - 1 - bodyStart
 	if it.noBackslash {
-		*dst = string(it.b[bodyStart : bodyStart+bodyLen])
+		*dst = it.fixString(string(it.b[bodyStart : bodyStart+bodyLen]))
 		return nil
 	}
 	body := it.b[bodyStart : bodyStart+bodyLen]
@@ -123,11 +123,11 @@ func decodeStringInto(v jsonValue, dst *string) error {
 				scan.EqMaskBytes(w1&lowByteMask[bodyLen-8], '\\') != 0
 		}
 		if !hasSlash {
-			*dst = string(body)
+			*dst = it.fixString(string(body))
 			return nil
 		}
 	} else if bytes.IndexByte(body, '\\') < 0 {
-		*dst = string(body)
+		*dst = it.fixString(string(body))
 		return nil
 	}
 	it.scratch = it.scratch[:0]
@@ -136,7 +136,7 @@ func decodeStringInto(v jsonValue, dst *string) error {
 		return err
 	}
 	it.scratch = out
-	*dst = string(out)
+	*dst = it.fixString(string(out))
 	return nil
 }
 
@@ -385,6 +385,12 @@ func decodeFloat64SliceInto(v jsonValue, dst *[]float64) error {
 // checks only the backslash mask per string. Any shape mismatch returns ok
 // false so the general path preserves the exact errors.
 func decodeStringArrayRootFast(it *iterator, pos int) ([]string, int, bool) {
+	if it.fixUTF8 {
+		// Invalid UTF-8 bytes need replacement in each string. The general
+		// path materializes each string through decodeStringAppendAt, which
+		// sanitizes. The plain arenas below copy raw bytes verbatim.
+		return nil, 0, false
+	}
 	b := it.b
 	idx := it.idx
 	idxBase := it.base

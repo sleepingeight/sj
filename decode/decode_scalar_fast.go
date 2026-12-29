@@ -4,7 +4,6 @@ import (
 	"encoding/binary"
 	"math"
 	"math/bits"
-	stdutf8 "unicode/utf8"
 	"unsafe"
 
 	"github.com/sleepingeight/sj"
@@ -50,7 +49,6 @@ func tryScalarIndex(
 	indexes []uint32,
 	b []byte,
 	n int,
-	rawUTF8 bool,
 ) ([]uint32, cachedScalar, bool) {
 	var cache cachedScalar
 	start := 0
@@ -165,7 +163,7 @@ func tryScalarIndex(
 		if end-start < 2 || b[end-1] != '"' {
 			return nil, cachedScalar{}, false
 		}
-		esc, ok := scanRootStringBody(b, start, end, rawUTF8)
+		esc, ok := scanRootStringBody(b, start, end)
 		if !ok {
 			return nil, cachedScalar{}, false
 		}
@@ -382,29 +380,23 @@ func cachedNumber(num number.Number) cachedScalar {
 
 // scanRootStringBody checks a lone root string token b[start:end] with quotes
 // at start and end-1. It walks the body with backslash escapes. It reports
-// whether the token is a well-formed single string with valid UTF-8 content
-// and no unescaped control bytes. The string accessor or Validate checks the
-// escape syntax afterward, as the scanner does.
-func scanRootStringBody(b []byte, start, end int, rawUTF8 bool) (hasEscape, ok bool) {
+// whether the token is a well-formed single string with no unescaped control
+// bytes. Invalid UTF-8 is not a syntax error; string materialization replaces
+// it when the document holds invalid UTF-8. The string accessor or Validate
+// checks the escape syntax afterward, as the scanner does.
+func scanRootStringBody(b []byte, start, end int) (hasEscape, ok bool) {
 	i := start + 1
 	last := end - 1
-	hasHigh := false
 	for i+8 <= last {
 		w := binary.LittleEndian.Uint64(b[i:])
 		structural := scan.EqMaskBytes(w, '\\') |
 			scan.EqMaskBytes(w, '"') |
 			scan.CtrlMaskBytes(w)
 		if structural == 0 {
-			if w&swarHighs != 0 {
-				hasHigh = true
-			}
 			i += 8
 			continue
 		}
 		k := bits.TrailingZeros64(structural) >> 3
-		if (w&swarHighs)&lowByteMask[k] != 0 {
-			hasHigh = true
-		}
 		c := b[i+k]
 		switch c {
 		case '\\':
@@ -430,16 +422,10 @@ func scanRootStringBody(b []byte, start, end int, rawUTF8 bool) (hasEscape, ok b
 		case c < 0x20:
 			return false, false
 		default:
-			if c >= 0x80 {
-				hasHigh = true
-			}
 			i++
 		}
 	}
 	if i != last {
-		return false, false
-	}
-	if hasHigh && !rawUTF8 && !stdutf8.Valid(b[start+1:last]) {
 		return false, false
 	}
 	return hasEscape, true
@@ -481,7 +467,6 @@ func scanTinyScalar(
 	indexes []uint32,
 	b []byte,
 	n int,
-	rawUTF8 bool,
 ) ([]uint32, cachedScalar, bool) {
 	var sc cachedScalar
 	if k, length := atomKindAt(b, 0, n); k != scalarNone && length == n {
@@ -489,7 +474,7 @@ func scanTinyScalar(
 	} else {
 		switch {
 		case n >= 2 && n <= tinyDocMax && b[0] == '"' && b[n-1] == '"':
-			esc, ok := scanRootStringBody(b, 0, n, rawUTF8)
+			esc, ok := scanRootStringBody(b, 0, n)
 			if !ok {
 				return nil, cachedScalar{}, false
 			}

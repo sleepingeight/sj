@@ -5,6 +5,7 @@ import (
 	"unsafe"
 
 	"github.com/sleepingeight/sj/internal/number"
+	"github.com/sleepingeight/sj/internal/scan"
 )
 
 // States of the raw JSON compactor.
@@ -81,7 +82,7 @@ func rawSkipSpace(src []byte, i int) int {
 		}
 		for i+8 <= n {
 			w := number.LoadLittle64(unsafe.Add(srcp, i))
-			m := gatherLaneBits(eqMaskBytes(w, ' '))
+			m := scan.GatherBits(eqMaskBytes(w, ' '))
 			k := bits.TrailingZeros8(^m)
 			i += k
 			if k < 8 {
@@ -1013,9 +1014,15 @@ func appendCompactRawString(dst []byte, src []byte, i int, escapeHTML bool) ([]b
 	for i < n {
 		if i+8 <= n {
 			w := number.LoadLittle64(unsafe.Add(srcp, i))
-			esc := hasEscapeWord(w)
+			// A word of only non-ASCII bytes cannot hold an ASCII escape byte, so
+			// the escape probes are skipped for it.
+			hi := w & swarHighs
+			var esc uint64
+			if hi != swarHighs {
+				esc = hasEscapeWord(w)
+			}
 			if esc == 0 {
-				if w&swarHighs == 0 || !rawWordU2028(w, src, i) {
+				if hi == 0 || !rawWordU2028(w, src, i) {
 					number.PutLittle64(unsafe.Add(base, p), w)
 					p += 8
 					i += 8
@@ -1027,9 +1034,11 @@ func appendCompactRawString(dst []byte, src []byte, i int, escapeHTML bool) ([]b
 							w1 := number.LoadLittle64(unsafe.Add(srcp, i+8))
 							w2 := number.LoadLittle64(unsafe.Add(srcp, i+16))
 							w3 := number.LoadLittle64(unsafe.Add(srcp, i+24))
-							esc := hasEscapeWord(w0) | hasEscapeWord(w1) |
-								hasEscapeWord(w2) | hasEscapeWord(w3)
-							if esc == 0 {
+							// A block of only non-ASCII bytes cannot hold an ASCII escape
+							// byte, so the escape probes are skipped for it.
+							allHigh := (w0&w1&w2&w3)&swarHighs == swarHighs
+							if allHigh || hasEscapeWord(w0)|hasEscapeWord(w1)|
+								hasEscapeWord(w2)|hasEscapeWord(w3) == 0 {
 								plain := (w0|w1|w2|w3)&swarHighs == 0 ||
 									hasByteWord(w0, 0xe2)|hasByteWord(w1, 0xe2)|
 										hasByteWord(w2, 0xe2)|hasByteWord(w3, 0xe2) == 0 ||

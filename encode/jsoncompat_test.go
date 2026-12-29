@@ -320,3 +320,43 @@ func TestMarshalJSONCompatQuotedHooks(t *testing.T) {
 		t.Fatalf("quoted hooks = %s, want %s", got, want)
 	}
 }
+
+func TestMarshalJSONCompatLongFieldKeys(t *testing.T) {
+	// Field keys longer than 16 bytes and up to 32 bytes take the preloaded
+	// four-word key path. Keys with HTML-escapable bytes fall back to the
+	// slice path. Every key is compared with encoding/json.
+	type longKeys struct {
+		A string `json:"a_key_of_seventeen"`
+		B int    `json:"b_key_of_eighteen1"`
+		C bool   `json:"c_key_of_nineteen_1"`
+		D string `json:"d_key_of_twenty_bytes"`
+		E uint16 `json:"e_key_of_twenty_one_1"`
+		F int64  `json:"f_key_of_twenty_two__1"`
+		G string `json:"g_key_of_twenty_three1"`
+		H string `json:"h_key_that_is_twenty_four!"`
+		I string `json:"i_key_of_twenty_five_12345"`
+		J string `json:"j_key_of_twenty_six_bytes1"`
+		K string `json:"k_key_of_thirty_one_bytes_______"`
+		L string `json:"l_key_of_thirty_two_bytes______"`
+		M string `json:"key<that>is>&escaped>&short"`
+		N string `json:"n_key_with_escaped>chars>"`
+		O string `json:"o"`
+		P string `json:"p_key_exactly_eight"`
+		Q string `json:"q_key_exactly_sixteen"`
+	}
+	v := longKeys{
+		A: "1", B: 2, C: true, D: "4", E: 5, F: 6, G: "7", H: "8", I: "9",
+		J: "10", K: "11", L: "12", M: "13", N: "14", O: "15", P: "16", Q: "17",
+	}
+	got, err := Marshal(v)
+	if err != nil {
+		t.Fatalf("Marshal: %v", err)
+	}
+	want, err := json.Marshal(v)
+	if err != nil {
+		t.Fatalf("encoding/json.Marshal: %v", err)
+	}
+	if string(got) != string(want) {
+		t.Fatalf("long keys = %s, want %s", got, want)
+	}
+}

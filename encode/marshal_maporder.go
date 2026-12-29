@@ -555,6 +555,7 @@ type anySlotFrame struct {
 func (o *marshalOut) pushAnyFrame(x map[string]any, n int) int {
 	fi := len(o.mapFrames)
 	o.mapFrames = append(o.mapFrames, anySlotFrame{x: x, n: n})
+	o.unsnappedFrames++
 	return fi
 }
 
@@ -563,6 +564,7 @@ func (o *marshalOut) pushAnyFrame(x map[string]any, n int) int {
 func (o *marshalOut) pushAnyFrameUnsorted(x map[string]any, n int) int {
 	fi := len(o.mapFrames)
 	o.mapFrames = append(o.mapFrames, anySlotFrame{x: x, n: n, unsorted: true})
+	o.unsnappedFrames++
 	return fi
 }
 
@@ -575,6 +577,8 @@ func (o *marshalOut) popAnyFrame(fi int) {
 	if f.snapped {
 		clear(f.snap)
 		o.slotSortOff = f.base
+	} else {
+		o.unsnappedFrames--
 	}
 	*f = anySlotFrame{}
 	o.mapFrames = o.mapFrames[:fi]
@@ -582,8 +586,13 @@ func (o *marshalOut) popAnyFrame(fi int) {
 
 // beforeUserCode snapshots every active map frame whose entries come from map
 // storage. Hooks, text marshalers, and IsZero methods can mutate an outer map,
-// so the code captures their entries before the first such call.
+// so the code captures their entries before the first such call. Frames take
+// their snapshot once, so a counter makes the repeated call a constant check
+// however deep the active maps nest.
 func (o *marshalOut) beforeUserCode() {
+	if o.unsnappedFrames == 0 {
+		return
+	}
 	for fi := range o.mapFrames {
 		if !o.mapFrames[fi].snapped {
 			o.snapshotAnyFrame(fi)
@@ -621,6 +630,7 @@ func (o *marshalOut) snapshotAnyFrame(fi int) {
 	f.snap = snap
 	f.base = base
 	f.snapped = true
+	o.unsnappedFrames--
 }
 
 // sortAnyEntries orders entries in place by key text.
@@ -793,6 +803,8 @@ func (o *marshalOut) mapKeyText(p *marshalPlan, kptr unsafe.Pointer,
 			return o.textMapKey(keyVal)
 		}
 		return o.uintKeyText(loadUnsigned(kptr, p.mapKeyKind)), true
+	case reflect.Interface:
+		return o.interfaceMapKeyText(keyVal)
 	default:
 		return o.textMapKey(keyVal)
 	}

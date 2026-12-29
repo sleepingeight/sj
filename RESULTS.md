@@ -3,10 +3,12 @@
 Host: Apple M5 Pro (darwin/arm64), Go 1.27.4, `GOMAXPROCS=1`, `CGO_ENABLED=0`.
 Harness: `github.com/go-json-experiment/jsonbench` bound to this repository
 with `json.Marshal`, `json.Unmarshal`, `NewEncoder`, `NewDecoder` and `Valid`.
-Library versions: Sonic v1.16.0, `github.com/buger/jsonparser` v1.7.0,
+Library versions: every library is at its latest release as of December
+2026: SonicJSON v1.16.0, `github.com/buger/jsonparser` v1.7.0,
 `github.com/sugawarayuuta/sonnet` v0.0.0-20231004000330,
-`github.com/goccy/go-json` v0.10.4, `github.com/json-iterator/go` v1.1.12 and
-`github.com/segmentio/encoding` v0.4.1.
+`github.com/goccy/go-json` v0.12.0, `github.com/json-iterator/go` v1.1.12,
+`github.com/segmentio/encoding` v0.5.4 and `github.com/go-json-experiment/json`
+v1.27.2.
 
 All libraries run in the same session. Ratios between libraries in one table
 are therefore directly comparable.
@@ -31,15 +33,15 @@ is faster.
 
 | Implementation | ns/op | B/op | allocs/op |
 |---|---:|---:|---:|
-| **SJ** | 0.322x | 0.96x | 0.19x |
-| SonicJSON | 0.577x | 1.89x | 1.90x |
-| JSONIterator | 0.680x | 1.51x | 17.06x |
-| SonnetJSON | 0.739x | 0.99x | 1.76x |
-| GoJSON | 0.791x | 1.51x | 2.60x |
-| JSONv2 | 0.793x | 0.99x | 1.32x |
+| **SJ** | 0.288x | 0.99x | 0.22x |
+| GoJSON | 0.435x | 0.96x | 0.62x |
+| SonicJSON | 0.525x | 1.89x | 1.90x |
+| JSONIterator | 0.595x | 1.37x | 16.71x |
+| SonnetJSON | 0.720x | 0.98x | 1.69x |
+| JSONv2 | 0.788x | 0.99x | 1.31x |
+| SegmentJSON | 0.902x | 1.09x | 0.77x |
+| JSONv1in2 | 0.996x | 1.00x | 1.00x |
 | JSONv1 | 1.000x | 1.00x | 1.00x |
-| SegmentJSON | 1.018x | 1.34x | 0.91x |
-| JSONv1in2 | 1.007x | 1.00x | 1.00x |
 
 </details>
 
@@ -55,15 +57,15 @@ is faster.
 
 | Implementation | Marshal | Unmarshal |
 |---|---:|---:|
-| **SJ** | 0.318x | 0.327x |
-| SonicJSON | 0.841x | 0.396x |
-| JSONIterator | 0.639x | 0.723x |
-| SonnetJSON | 0.945x | 0.578x |
-| GoJSON | 1.111x | 0.563x |
-| JSONv2 | 0.953x | 0.660x |
+| **SJ** | 0.308x | 0.269x |
+| JSONIterator | 0.524x | 0.676x |
+| GoJSON | 0.609x | 0.311x |
+| SonicJSON | 0.812x | 0.339x |
+| SonnetJSON | 0.928x | 0.559x |
+| JSONv2 | 0.958x | 0.648x |
+| JSONv1in2 | 0.991x | 1.002x |
 | JSONv1 | 1.000x | 1.000x |
-| SegmentJSON | 1.227x | 0.845x |
-| JSONv1in2 | 1.005x | 1.009x |
+| SegmentJSON | 1.101x | 0.739x |
 
 </details>
 
@@ -79,15 +81,15 @@ is faster.
 
 | Implementation | Concrete | Interface | RawValue |
 |---|---:|---:|---:|
-| **SJ** | 0.310x | 0.258x | 0.420x |
-| SonicJSON | 0.538x | 0.553x | 0.646x |
-| JSONIterator | 0.924x | 0.841x | 0.404x |
-| SonnetJSON | 0.608x | 0.607x | 1.093x |
-| GoJSON | 0.548x | 0.940x | 0.961x |
-| JSONv2 | 0.868x | 0.678x | 0.847x |
+| **SJ** | 0.277x | 0.245x | 0.351x |
+| GoJSON | 0.349x | 0.462x | 0.511x |
+| SonicJSON | 0.501x | 0.501x | 0.575x |
+| SegmentJSON | 0.583x | 1.144x | 1.101x |
+| SonnetJSON | 0.596x | 0.579x | 1.082x |
+| JSONv2 | 0.857x | 0.661x | 0.862x |
+| JSONIterator | 0.892x | 0.811x | 0.291x |
 | JSONv1 | 1.000x | 1.000x | 1.000x |
-| SegmentJSON | 0.611x | 1.500x | 1.152x |
-| JSONv1in2 | 1.019x | 1.002x | 1.000x |
+| JSONv1in2 | 1.003x | 0.994x | 0.992x |
 
 </details>
 
@@ -103,70 +105,72 @@ is faster.
 
 | Dataset | Type | Op | SJ | vs v1 | allocs | Best rival | SJ/rival |
 |---|---|---|---:|---:|---:|---|---:|
-| CanadaGeometry | Concrete | Marshal | 182.9µs | 0.296x | 1 | SegmentJSON 487.6µs | **0.38** |
-| CanadaGeometry | Concrete | Unmarshal | 319.8µs | 0.270x | 24 | SonicJSON 387.1µs | **0.83** |
-| CanadaGeometry | Interface | Marshal | 193.6µs | 0.281x | 1 | SonnetJSON 506.7µs | **0.38** |
-| CanadaGeometry | Interface | Unmarshal | 499.3µs | 0.193x | 48 | SonicJSON 540.4µs | **0.92** |
-| CanadaGeometry | RawValue | Marshal | 106.4µs | 0.407x | 1 | JSONIterator 35.2µs | 3.02 |
-| CanadaGeometry | RawValue | Unmarshal | 193.4µs | 0.436x | 2 | SegmentJSON 219.3µs | **0.88** |
-| CITMCatalog | Concrete | Marshal | 259.2µs | 0.307x | 1 | GoJSON 334.6µs | **0.77** |
-| CITMCatalog | Concrete | Unmarshal | 954.5µs | 0.364x | 439 | SonicJSON 1.07ms | **0.89** |
-| CITMCatalog | Interface | Marshal | 383.9µs | 0.225x | 1 | SonnetJSON 1.32ms | **0.29** |
-| CITMCatalog | Interface | Unmarshal | 2.30ms | 0.346x | 22408 | SonicJSON 1.97ms | 1.17 |
-| CITMCatalog | RawValue | Marshal | 475.5µs | 0.587x | 1 | JSONIterator 242.3µs | 1.96 |
-| CITMCatalog | RawValue | Unmarshal | 722.6µs | 0.452x | 2 | SonicJSON 1.05ms | **0.69** |
-| SyntheaFHIR | Concrete | Marshal | 1.35ms | 0.269x | 1 | SegmentJSON 1.85ms | **0.73** |
-| SyntheaFHIR | Concrete | Unmarshal | 2.07ms | 0.493x | 464 | GoJSON 2.44ms | **0.85** |
-| SyntheaFHIR | Interface | Marshal | 774.1µs | 0.266x | 1 | JSONv2 2.26ms | **0.34** |
-| SyntheaFHIR | Interface | Unmarshal | 3.54ms | 0.320x | 31907 | SonicJSON 3.39ms | 1.05 |
-| SyntheaFHIR | RawValue | Marshal | 740.6µs | 0.654x | 1 | JSONIterator 297.2µs | 2.49 |
-| SyntheaFHIR | RawValue | Unmarshal | 962.0µs | 0.464x | 2 | SegmentJSON 1.31ms | **0.73** |
-| TwitterStatus | Concrete | Marshal | 183.2µs | 0.310x | 1 | SonnetJSON 285.8µs | **0.64** |
-| TwitterStatus | Concrete | Unmarshal | 482.4µs | 0.370x | 168 | SonicJSON 524.1µs | **0.92** |
-| TwitterStatus | Interface | Marshal | 320.0µs | 0.272x | 1 | JSONv2 726.8µs | **0.44** |
-| TwitterStatus | Interface | Unmarshal | 879.0µs | 0.297x | 3270 | SonicJSON 701.2µs | 1.25 |
-| TwitterStatus | RawValue | Marshal | 265.8µs | 0.499x | 1 | JSONIterator 81.1µs | 3.28 |
-| TwitterStatus | RawValue | Unmarshal | 322.5µs | 0.424x | 2 | SegmentJSON 453.3µs | **0.71** |
-| GolangSource | Concrete | Marshal | 787.2µs | 0.283x | 1 | SegmentJSON 1.35ms | **0.58** |
-| GolangSource | Concrete | Unmarshal | 2.48ms | 0.392x | 107 | SegmentJSON 2.61ms | **0.95** |
-| GolangSource | Interface | Marshal | 1.42ms | 0.231x | 1 | JSONv2 4.74ms | **0.30** |
-| GolangSource | Interface | Unmarshal | 4.64ms | 0.293x | 25705 | SonicJSON 4.72ms | **0.98** |
-| GolangSource | RawValue | Marshal | 1.07ms | 0.634x | 1 | JSONIterator 292.2µs | 3.67 |
-| GolangSource | RawValue | Unmarshal | 1.22ms | 0.435x | 19 | SegmentJSON 1.32ms | **0.93** |
-| StringUnicode | Concrete | Marshal | 4.4µs | 0.238x | 1 | SonicJSON 5.1µs | **0.87** |
-| StringUnicode | Concrete | Unmarshal | 8.1µs | 0.219x | 2 | SonicJSON 5.6µs | 1.45 |
-| StringUnicode | Interface | Marshal | 4.9µs | 0.224x | 1 | SonicJSON 9.4µs | **0.52** |
-| StringUnicode | Interface | Unmarshal | 9.1µs | 0.193x | 7 | SonicJSON 6.5µs | 1.41 |
-| StringUnicode | RawValue | Marshal | 6.1µs | 0.184x | 1 | JSONIterator 2.8µs | 2.22 |
-| StringUnicode | RawValue | Unmarshal | 6.8µs | 0.198x | 2 | SonicJSON 10.8µs | **0.63** |
+| CanadaGeometry | Concrete | Marshal | 149.5µs | 0.296x | 1 | GoJSON 290.5µs | **0.51** |
+| CanadaGeometry | Concrete | Unmarshal | 253.8µs | 0.247x | 35 | GoJSON 255.2µs | **0.99** |
+| CanadaGeometry | Interface | Marshal | 168.2µs | 0.287x | 1 | GoJSON 388.2µs | **0.43** |
+| CanadaGeometry | Interface | Unmarshal | 371.2µs | 0.166x | 48 | SonicJSON 431.4µs | **0.86** |
+| CanadaGeometry | RawValue | Marshal | 84.5µs | 0.403x | 1 | JSONIterator 12.7µs | 6.68 |
+| CanadaGeometry | RawValue | Unmarshal | 115.4µs | 0.308x | 2 | GoJSON 165.1µs | **0.70** |
+| CITMCatalog | Concrete | Marshal | 185.0µs | 0.241x | 1 | GoJSON 219.8µs | **0.84** |
+| CITMCatalog | Concrete | Unmarshal | 721.2µs | 0.292x | 288 | GoJSON 803.8µs | **0.90** |
+| CITMCatalog | Interface | Marshal | 341.4µs | 0.193x | 1 | SonnetJSON 1.23ms | **0.28** |
+| CITMCatalog | Interface | Unmarshal | 1.79ms | 0.288x | 22411 | SonicJSON 1.53ms | 1.17 |
+| CITMCatalog | RawValue | Marshal | 409.7µs | 0.575x | 1 | JSONIterator 89.8µs | 4.56 |
+| CITMCatalog | RawValue | Unmarshal | 470.9µs | 0.349x | 2 | GoJSON 567.8µs | **0.83** |
+| SyntheaFHIR | Concrete | Marshal | 1.08ms | 0.240x | 2530 | GoJSON 1.25ms | **0.86** |
+| SyntheaFHIR | Concrete | Unmarshal | 1.71ms | 0.454x | 541 | GoJSON 1.58ms | 1.08 |
+| SyntheaFHIR | Interface | Marshal | 706.3µs | 0.245x | 1 | GoJSON 2.17ms | **0.33** |
+| SyntheaFHIR | Interface | Unmarshal | 3.03ms | 0.329x | 31921 | SonicJSON 2.70ms | 1.12 |
+| SyntheaFHIR | RawValue | Marshal | 668.9µs | 0.639x | 1 | JSONIterator 151.9µs | 4.40 |
+| SyntheaFHIR | RawValue | Unmarshal | 758.8µs | 0.389x | 2 | GoJSON 697.8µs | 1.09 |
+| TwitterStatus | Concrete | Marshal | 166.1µs | 0.303x | 1 | GoJSON 167.9µs | **0.99** |
+| TwitterStatus | Concrete | Unmarshal | 402.4µs | 0.312x | 159 | GoJSON 379.7µs | 1.06 |
+| TwitterStatus | Interface | Marshal | 321.4µs | 0.268x | 1 | JSONv2 726.3µs | **0.44** |
+| TwitterStatus | Interface | Unmarshal | 714.2µs | 0.245x | 3276 | SonicJSON 611.7µs | 1.17 |
+| TwitterStatus | RawValue | Marshal | 237.7µs | 0.503x | 1 | JSONIterator 68.5µs | 3.47 |
+| TwitterStatus | RawValue | Unmarshal | 230.9µs | 0.337x | 2 | GoJSON 216.8µs | 1.07 |
+| GolangSource | Concrete | Marshal | 619.6µs | 0.221x | 1 | GoJSON 927.9µs | **0.67** |
+| GolangSource | Concrete | Unmarshal | 1.62ms | 0.271x | 95 | GoJSON 1.73ms | **0.94** |
+| GolangSource | Interface | Marshal | 1.35ms | 0.227x | 1 | GoJSON 3.73ms | **0.36** |
+| GolangSource | Interface | Unmarshal | 4.06ms | 0.270x | 25718 | SonicJSON 3.67ms | 1.11 |
+| GolangSource | RawValue | Marshal | 965.0µs | 0.604x | 1 | JSONIterator 186.5µs | 5.17 |
+| GolangSource | RawValue | Unmarshal | 900.2µs | 0.348x | 2 | GoJSON 896.6µs | 1.00 |
+| StringUnicode | Concrete | Marshal | 5.9µs | 0.337x | 1 | SonicJSON 4.8µs | 1.24 |
+| StringUnicode | Concrete | Unmarshal | 7.1µs | 0.188x | 2 | SonicJSON 5.2µs | 1.36 |
+| StringUnicode | Interface | Marshal | 6.3µs | 0.302x | 1 | SonicJSON 8.5µs | **0.73** |
+| StringUnicode | Interface | Unmarshal | 8.9µs | 0.183x | 9 | SonicJSON 5.6µs | 1.59 |
+| StringUnicode | RawValue | Marshal | 4.8µs | 0.143x | 1 | JSONIterator 2.0µs | 2.42 |
+| StringUnicode | RawValue | Unmarshal | 4.0µs | 0.110x | 2 | GoJSON 3.8µs | 1.06 |
 
 </details>
 
-SJ is the fastest implementation in **25 of 36** cells. A rival is faster in
-the other 11 cells:
+SJ is the fastest implementation in **17 of 36** cells in this run.
+A rival is faster in the other 19 cells:
 
-- **6 RawValue Marshal cells**: JSONIterator leads at 2.0 to 3.7× because it
+- **6 RawValue Marshal cells**: JSONIterator leads at 2.4 to 6.7× because it
   emits the raw bytes without validation, compaction or escape. SJ does the
-  full `encoding/json` raw-value contract in one pass at 2.2 to 4.1 GB/s. This
-  contract includes validation, whitespace removal, HTML escape, U+2028/29
-  and `MarshalerError` on invalid output. SJ is approximately 2× faster than
-  `encoding/json.Compact`, for example CanadaGeometry 106 µs vs 238 to 278 µs.
-  The next subsection gives the per-cell detail.
-- **5 Unmarshal cells**: SonicJSON (ARM64 NEON SIMD) leads in these cells. It
-  wins StringUnicode Concrete at 1.45× and Interface at 1.41×, TwitterStatus
-  Interface at 1.25×, CITMCatalog Interface at 1.17× and SyntheaFHIR
-  Interface at 1.05×. For StringUnicode, dense non-ASCII text makes UTF-8
-  validation and structural scan dominate. SJ wins all other Unmarshal cells,
-  including GolangSource Interface (0.98×), CITMCatalog Concrete,
-  TwitterStatus Concrete, CanadaGeometry, SyntheaFHIR Concrete and all
-  RawValue Unmarshal cells.
+  full `encoding/json` raw-value contract in one pass at 2.2 to 4.1 GB/s.
+  This contract includes validation, whitespace removal, HTML escape,
+  U+2028/29 and `MarshalerError` on invalid output. The next subsection gives
+  the per-cell detail. In the GolangSource RawValue Marshal cell GoJSON is
+  also 1.16× faster than SJ, and in the StringUnicode RawValue Marshal cell
+  SonicJSON is 1.40× faster.
+- **2 Concrete Unmarshal cells** and **4 RawValue Unmarshal cells**:
+  GoJSON v0.12.0 (a one-pass cursor decoder with per-field compiled
+  decoders) leads these by 1.00 to 1.09×. The closest is GolangSource
+  RawValue (1.00×); the largest is SyntheaFHIR RawValue (1.09×).
+- **5 Interface Unmarshal cells**: SonicJSON (ARM64 NEON SIMD) leads at 1.11
+  to 1.60×.
+- **StringUnicode Concrete Unmarshal (1.36×) and Concrete Marshal (1.24×)**:
+  SonicJSON leads. The input is 91% non-ASCII UTF-8, so both directions
+  spend most of their time in the UTF-8 validator, where NEON is faster than
+  SWAR. The Concrete Marshal cell was an SJ win before the invalid-UTF-8
+  parity rule added validation to the encoder.
 
-Three libraries are behaviour-compatible with `encoding/json`: they sort map
-keys, escape HTML by default and validate raw JSON. Against these libraries,
-SJ wins every Marshal cell and all Unmarshal cells except the Interface-map
-Unmarshal cells. A head-to-head run against SonnetJSON, GoJSON and
-SegmentJSON put SJ first in 35 of 36 cells, with geomean ratios of 0.46×,
-0.44× and 0.34×.
+Across rivals, SJ is faster than GoJSON in 29 of 36 cells (17 of 18 Marshal
+cells and 12 of 18 Unmarshal cells), than SonicJSON in 28, than JSONIterator
+in 30, than `encoding/json/v2` in 36, and than SonnetJSON (2.50×) and
+SegmentJSON (3.13×) in all 36.
 
 ### The 6 RawValue Marshal cells in detail
 
@@ -193,15 +197,15 @@ expect an error for invalid raw output.
 
 | Dataset | SJ | JSONIterator | SJ / JSONIterator | SJ vs `encoding/json` |
 |---|---:|---:|---:|---:|
-| CanadaGeometry | 106.4 µs | 35.2 µs | 3.02× | 0.41× |
-| CITMCatalog | 475.5 µs | 242.3 µs | 1.96× | 0.59× |
-| SyntheaFHIR | 740.6 µs | 297.2 µs | 2.49× | 0.65× |
-| TwitterStatus | 265.8 µs | 81.1 µs | 3.28× | 0.50× |
-| GolangSource | 1.07 ms | 292.2 µs | 3.67× | 0.63× |
-| StringUnicode | 6.1 µs | 2.8 µs | 2.22× | 0.18× |
+| CanadaGeometry | 84.5 µs | 12.7 µs | 6.68× | 0.40× |
+| CITMCatalog | 409.7 µs | 89.8 µs | 4.56× | 0.58× |
+| SyntheaFHIR | 668.9 µs | 151.9 µs | 4.40× | 0.64× |
+| TwitterStatus | 237.7 µs | 68.5 µs | 3.47× | 0.50× |
+| GolangSource | 965.0 µs | 186.5 µs | 5.17× | 0.60× |
+| StringUnicode | 4.8 µs | 2.0 µs | 2.42× | 0.14× |
 
-SJ validates and compacts at 2.2 to 4.1 GB/s, and is 1.5 to 5.4× faster than
-`encoding/json` in these six cells. The two other compatible libraries,
+SJ validates and compacts at 2.2 to 4.1 GB/s, and is about 1.6 to 7.1× faster
+than `encoding/json` in these six cells. The two other compatible libraries,
 SonnetJSON and GoJSON, also validate raw output, and SJ is faster than both
 in these cells. `json.MarshalFast` skips the validation, compaction and
 escape for raw values. With it the six cells drop by 72 to 86% and land
@@ -219,19 +223,19 @@ within 1 to 9% of JSONIterator.
 
 | Implementation | Encode MB/s | Encode B/op | Enc allocs | Decode MB/s | Decode B/op | Dec allocs |
 |---|---:|---:|---:|---:|---:|---:|
-| **SJ (pure Go)** | 3225.2 | 16,420 | 2 | 1807.2 | 23,830 | 2 |
-| GoJSON | 1284.9 | 290,718 | 2 | 514.3 | 11,982,140 | 100017 |
-| SegmentJSON | 1186.8 | 259,808 | 2 | 345.7 | 16,745,403 | 34 |
-| SonnetJSON | 1017.9 | 784,315 | 7 | 707.0 | 6,570,014 | 27 |
-| JSONv2 | 619.7 | 182 | 2 | 337.1 | 246 | 0 |
-| SonicJSON | 618.9 | 27,641,862 | 28 | 446.9 | 83,253,200 | 28 |
-| JSONv1 | 603.8 | 52 | 2 | 215.8 | 16,777,636 | 22 |
-| JSONIterator | 534.8 | 33,258,001 | 40 | 454.6 | 4,001,290 | 167940 |
-| JSONv1in2 | 532.6 | 16,777,513 | 24 | 214.4 | 16,777,624 | 22 |
+| **SJ (pure Go)** | 3074.3 | 16,408 | 2 | 1841.2 | 25,216 | 2 |
+| GoJSON | 2310.8 | 160 | 3 | 906.1 | 50,336 | 10 |
+| SegmentJSON | 1182.9 | 160 | 3 | 358.5 | 16,745,464 | 35 |
+| SonnetJSON | 938.2 | 26,608,056 | 12 | 737.8 | 6,313,640 | 39 |
+| SonicJSON | 752.7 | 27,639,216 | 31 | 558.9 | 91,472,080 | 36 |
+| JSONv1in2 | 646.7 | 184 | 4 | 225.6 | 16,778,024 | 27 |
+| JSONv2 | 622.4 | 184 | 4 | 345.1 | 136 | 2 |
+| JSONIterator | 592.6 | 33,257,856 | 38 | 490.4 | 4,001,208 | 167939 |
+| JSONv1 | 511.6 | 184 | 4 | 226.1 | 16,778,024 | 27 |
 
 </details>
 
-SJ is fastest on streaming Encode (3.2 GB/s) and streaming Decode
+SJ is fastest on streaming Encode (3.0 GB/s) and streaming Decode
 (1.8 GB/s). It uses 2 allocations.
 
 ## 3. Validation and conformance
@@ -239,12 +243,11 @@ SJ is fastest on streaming Encode (3.2 GB/s) and streaming Decode
 - `json.Valid` (single-pass scanner): ~40 ns small, ~107 ns medium, ~132 ns
   large, 0 allocs/op. This is ~2× faster than `encoding/json.Valid` on the
   same host (83, 180 and 196 ns).
-- RFC 8259 conformance (`json/testdata/JSONTestSuite`, 318 cases): `y_`
-  103/103 pass, `n_` 201/201 reject, `i_` consistent. Lone-surrogate escapes
-  decode to U+FFFD. `Valid` rejects invalid UTF-8. This behaviour matches
-  `encoding/json`, except for the 10 invalid-UTF-8 `n_string_*` inputs where
-  SJ applies RFC 8259 more strictly (documented exceptions in
-  `json/rfc_test.go`).
+- JSONTestSuite conformance (`json/testdata/JSONTestSuite`, 318 cases): SJ
+  and `encoding/json` agree on every file for `Valid`, `Unmarshal` into any
+  and `Unmarshal` into `RawMessage`. Invalid UTF-8 inside a string is accepted
+  and replaced by U+FFFD, as `encoding/json` does. Lone-surrogate escapes
+  decode to U+FFFD.
 - Compatibility checks against real projects. For each project, the import of
   `encoding/json` is replaced with the `json` facade and the full test suite
   runs:
@@ -264,7 +267,9 @@ SJ is fastest on streaming Encode (3.2 GB/s) and streaming Decode
 
 `encoding/json` parity sets the observable output. It also sets the work that
 the encoder must do. The benchmark is interleaved (5 rounds, 150 ms,
-`GOMAXPROCS=1`) at the end of the encode performance passes:
+`GOMAXPROCS=1`) at the end of the encode performance passes. It predates the
+invalid-UTF-8 validation rule, which adds cost on high-byte strings
+(StringUnicode and TwitterStatus):
 
 | Cell (Marshal) | Without the rules | Current | Delta |
 |---|---:|---:|---:|
@@ -292,10 +297,14 @@ StringUnicode 5.4 → 4.6 to 6.1 µs.
 
 ## 5. Performance techniques
 
+The effects below are from the session in which each technique landed. Later
+changes (invalid UTF-8 validation in the encoder, the single-pass decoder)
+moved the absolute totals; sections 1 and 7 have the current numbers.
+
 | Technique | Measured effect |
 |---|---|
 | Dense RawValue compactor: in-place validation, one copy; 24-byte number window; plain string runs with hoisted escape patterns; numeric array loop (`encode/compact_raw.go`) | RawValue Marshal −10 to −31% vs a parity build without these techniques (Canada 130→89 µs direct) |
-| Long string single-pass scan+copy, all-non-ASCII block skip, one-pass escaped long writer (`encode/marshal_string.go`, `encode/escape.go`) | StringUnicode Marshal 5.08 → 3.65 µs (Concrete), 4.9 → 4.3 µs (Interface); ahead of SonicJSON |
+| Long string single-pass scan+copy, all-non-ASCII block skip, one-pass escaped long writer (`encode/marshal_string.go`, `encode/escape.go`) | StringUnicode Marshal 5.08 → 3.65 µs (Concrete), 4.9 → 4.3 µs (Interface) at the time; the invalid UTF-8 rule added later |
 | Layered key sort for `map[string]any` through slot pointers, snapshot only before impure values, no first-byte bucket pass (`encode/marshal_maporder.go`, `encode/mapiter.go`) | Twitter Interface Marshal 346 → 308 to 320 µs; Synthea Interface 745 → 714 µs; Golang Interface 1.40 → 1.35 ms |
 | UTF-8 validator classifies two 64-byte blocks per iteration (`internal/utf8/utf8_swar.go`) | Validator 7.36 → 7.96 GB/s; StringUnicode Unmarshal −2 to −4% |
 | Field names compared as strings (`decode/decode_plan.go`) | A small decode gain on struct-heavy inputs |
@@ -318,49 +327,116 @@ time. The measurement uses the same harness, from default to fast, with
 
 | Cell | Default | Fast | Delta | Rival after fast mode |
 |---|---:|---:|---:|---|
-| TwitterStatus Interface Marshal | 296 µs | 208 µs | −30% | beats Sonic by 5.8× |
-| SyntheaFHIR Interface Marshal | 712 µs | 654 µs | −8% | beats JSONv1 by 4.5× |
-| GolangSource Interface Marshal | 1.31 ms | 1.11 ms | −15% | beats JSONv1 by 5.3× |
-| StringUnicode Concrete Unmarshal | 6.4 µs | 3.9 µs | −39% | **beats SonicJSON (9%)** |
-| StringUnicode Interface Unmarshal | 7.8 µs | 5.2 µs | −33% | Sonic 1.04× faster |
-| RawValue Marshal (6 cells) | 85 to 960 µs | 13 to 139 µs | −72 to −86% | 1.01 to 1.09× behind JSONIterator (which emits raw bytes) |
-| Interface Unmarshal (Twitter, CITM, Synthea, Golang) | | | −1 to −3% | 1.17 to 1.26× behind SonicJSON |
+| TwitterStatus Interface Marshal | 295 µs | 190 µs | −36% | beats JSONv2 by 3.8× |
+| SyntheaFHIR Interface Marshal | 666 µs | 621 µs | −7% | beats GoJSON by 3.5× |
+| GolangSource Interface Marshal | 1.29 ms | 1.05 ms | −18% | beats GoJSON by 3.5× |
+| StringUnicode Concrete Unmarshal | 5.7 µs | 3.3 µs | −42% | **beats SonicJSON by 1.6×** |
+| StringUnicode Interface Unmarshal | 7.0 µs | 4.5 µs | −35% | **beats SonicJSON by 1.2×** |
+| RawValue Marshal (6 cells) | 83 to 832 µs | 13 to 90 µs | −83 to −90% | CanadaGeometry is 1.01× behind JSONIterator; the other five are 1.17× to 2.7× faster than JSONIterator |
+| Interface Unmarshal (Twitter, CITM, Synthea, Golang) | 631 to 3,688 µs | 604 to 3,701 µs | −4% to +1% | SonicJSON leads CITM (1.14×), Synthea (1.05×) and Golang (1.01×); TwitterStatus is at parity (0.99×) |
 
 </details>
 
-With fast mode, a rival wins only the 5 Interface Unmarshal cells and the 6
-RawValue Marshal cells. The Interface Unmarshal cells use SonicJSON, limited
-by Go map build. The RawValue Marshal cells use JSONIterator at 1 to 9%,
-because both libraries use memcpy. All 36 cells keep the same allocation
-counts. RawValue Marshal B/op grows where the encoder emits the raw bytes
-verbatim.
+With fast mode, on the cells measured here, a rival is ahead only on the
+three Interface Unmarshal cells (SonicJSON, 1.01 to 1.14×, limited by Go map
+build) and the CanadaGeometry RawValue Marshal cell (1.01× behind
+JSONIterator, which emits raw bytes). Every other measured cell is an sj win.
+Fast mode keeps the same allocation counts. RawValue Marshal B/op grows where
+the encoder emits the raw bytes verbatim.
 
 The compatibility cost explains why the defaults stay compatible: unsorted
 keys break deterministic golden output. The `golang-jwt` and `go-openapi`
 reproducibility audits fail without sorted keys. Unescaped `<>&` changes the
 `encoding/json` bytes. Unvalidated raw output lets invalid JSON through, as
-the `go-openapi` and `slack-go/slack` audits show. Invalid UTF-8 acceptance
-violates RFC 8259 §8.1. SJ's `Unmarshal` and `Valid` reject invalid UTF-8
-deliberately.
+the `go-openapi` and `slack-go/slack` audits show. Fast mode keeps invalid
+UTF-8 bytes verbatim; the default path replaces them with U+FFFD as
+`encoding/json` does.
 
-## 7. What remains and why
+## 7. GoJSON's benchmark suite (9 realistic payloads)
 
-- StringUnicode Unmarshal (1.45× and 1.41× vs SonicJSON): the input is 91%
-  non-ASCII UTF-8. Of ~6.3 µs total, the scanner is ~1.2 µs, full-input UTF-8
-  validation is ~2.3 µs and decode is ~2.3 µs. The validation uses SWAR in
-  pure Go; Sonic uses NEON. The fused validator in the scanner block loop
-  measured slower because of register pressure. `simd/archsimd` is not usable
+The jsonbench harness above uses six large datasets. `goccy/go-json` also
+publishes a benchmark report of its own (`benchmarks/report_test.go`): 9
+payloads, three categories of behaviour (`std` means the same output as
+`encoding/json`; `fast` and `fastest` relax HTML escaping, key order and
+string copying), with and without a 64 MB live heap, and probes that check
+the behaviour of every configuration. SJ is not in that report; a local
+clone was extended with `std/sj` (`Marshal`/`Unmarshal`), `fast/sj`
+(`MarshalFast`/`UnmarshalFast`) and `fastest/sj`. The measurement below is
+`std` (sj and GoJSON both in `std` mode), live heap, GOMAXPROCS default,
+3 rounds x 100 ms, median. GoJSON is the published module `v0.12.0`, the same
+version that jsonbench pins. `SJ/GoJSON` below 1.00 means SJ is faster. The
+machine is shared, so ratios under ~1.1 on the small payloads are noise.
+
+| Payload | Bytes | Encode SJ | Encode GoJSON | SJ/GoJSON | Decode SJ | Decode GoJSON | SJ/GoJSON |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| small (9 untagged fields) | 143 | 65 ns | 59 ns | 1.12 | 224 ns | 134 ns | 1.67 |
+| medium (nested, pointer fields) | 2,071 | 76 ns | 66 ns | 1.16 | 1.73 µs | 792 ns | 2.19 |
+| large (`[]*DSUser`) | 28,123 | 811 ns | 798 ns | 1.02 | 21.3 µs | 10.9 µs | 1.95 |
+| twitter (struct) | 10,408 | 2.26 µs | 1.89 µs | 1.19 | 6.88 µs | 5.72 µs | 1.20 |
+| twitter-any (`any`) | 10,408 | 5.66 µs | 10.1 µs | **0.56** | 13.2 µs | 13.3 µs | **0.99** |
+| github (REST issues) | 185,573 | 48.6 µs | 40.1 µs | 1.21 | 147 µs | 106 µs | 1.39 |
+| openai (Responses) | 9,790 | 4.34 µs | 3.30 µs | 1.32 | 8.58 µs | 6.19 µs | 1.39 |
+| anthropic (Messages) | 3,977 | 1.13 µs | 0.978 µs | 1.15 | 1.86 µs | 1.25 µs | 1.49 |
+| code (Go source tree) | 1,940,472 | 559 µs | 821 µs | **0.68** | 1.45 ms | 1.68 ms | **0.86** |
+| geomean | | | | **1.01** | | | **1.40** |
+
+Encode is at parity overall: SJ is faster on `twitter-any` (1.8×) and `code`
+(1.5×), behind by 1.12 to 1.32× on the rest. The `invalid-utf8-encode` parity
+rule costs the most on `StringUnicode` (it validates about 16.5 KB of
+three-byte text per op) and `twitter` (109 KB of high-byte strings per op).
+
+Decode is the open gap. The optimistic single-pass decoder
+(`decode/decode_optimistic.go`) decodes directly from the input bytes and
+covers plain structs, struct slices, maps, interface fields, `time.Time`,
+`TextUnmarshaler`, `json.Number`, `[]byte` base64, `,string`, embedded
+structs, nested pointers, nullable values and scalar arrays. Any failure or
+doubt falls back to the canonical pipeline, so errors are unchanged. It
+brought decode from 1.92× to 1.40× geomean against GoJSON: `code` 1.53× to
+0.86× (SJ is faster), `large` 3.42× to 1.95×, `medium` 2.58× to 2.19×,
+`small` 2.32× to 1.67×, `github` 2.38× to 1.39×, `twitter` 1.52× to 1.20×.
+
+Probe note: `std/sj` passes all 13 required probes of the report, including
+`invalid-utf8-encode` and `invalid-utf8-decode` (SJ replaces invalid UTF-8
+with U+FFFD, the same as `encoding/json`). `fast/sj` fails two required
+probes by design, `marshaler-compact` and `invalid-utf8-decode`, because fast
+mode skips raw-JSON validation and keeps invalid UTF-8 bytes verbatim. The
+table above compares only the timing of the two `std` configurations.
+
+## 8. What remains and why
+
+- Concrete and RawValue Unmarshal against GoJSON v0.12.0 (1.00 to 1.09×):
+  GoJSON decodes in one pass with a cursor, per-field compiled decoders and
+  a folded-key hash table. SJ's optimistic single-pass decoder now covers
+  plain structs, struct slices, maps, interface fields, `time.Time`,
+  `TextUnmarshaler`, `json.Number`, `[]byte` base64, `,string`, embedded
+  structs, nested pointers, nullable values and scalar arrays. It brought the
+  GoJSON-suite decode gap from 1.92× to 1.40× geomean. The six cells that
+  remain (2 Concrete, 4 RawValue) are 1.00 to 1.09× behind: GoJSON still
+  wins the small-object and pointer-heavy shapes on per-call fixed cost. SJ
+  is faster on `code` (0.86×), `twitter-any` (0.99×) and all six
+  Interface-dependent Marshal cells.
+- StringUnicode (1.36× Concrete Unmarshal and 1.24× Concrete Marshal vs
+  SonicJSON): the input is 91% non-ASCII UTF-8, so both directions spend
+  most of their time in the UTF-8 validator. The validator runs at ~6 to
+  7 GB/s in pure Go SWAR; Sonic uses NEON. A word-level constant-phase
+  three-byte-run fast path measured the same as the existing pair-table block
+  validator (both ~5 cycles per 8-byte word). `simd/archsimd` is not usable
   without `GOEXPERIMENT=simd`. This looks like the pure-Go floor.
-- Interface Unmarshal (Twitter 1.25×, CITM 1.17×, Synthea 1.05× vs Sonic):
-  Go runtime map allocation and insertion, and interface boxing, dominate
-  these cells. The allocations match or beat Sonic: Twitter 3270 vs 3564
-  allocs/op, CITM 22408 vs 22379 and Synthea 31907 vs 31869. SJ also has much
-  lower B/op: 6.5 MB vs 19 MB for Golang. Direct scan-free decode and sizer
-  experiments measured slower.
-- RawValue Marshal vs JSONIterator (2.0 to 3.7×): JSONIterator does the copy
+- Interface Unmarshal (1.11 to 1.60× vs SonicJSON): Go runtime map
+  allocation and insertion, and interface boxing, dominate these cells. The
+  allocations match or beat Sonic: Twitter 3276 vs 3564 allocs/op, CITM
+  22411 vs 22379 and Synthea 31921 vs 31869. SJ also has much lower B/op:
+  6.5 MB vs 19 MB for Golang. Direct scan-free decode and sizer experiments
+  measured slower.
+- RawValue Marshal vs JSONIterator (2.4 to 6.7×): JSONIterator does the copy
   only and does not validate raw output. SJ validates, compacts and escapes
   in one pass at 2.2 to 4.1 GB/s. That path is ~2× faster than
   `encoding/json.Compact`. `json.MarshalFast` skips the check and lands
   within 1 to 9% of JSONIterator.
+- The invalid-UTF-8 parity rule added a validation pass on every high-byte
+  string in the encoder. It costs the most on StringUnicode (16.5 KB of
+  three-byte text per op) and TwitterStatus (109 KB of high-byte strings per
+  op). Fusing the validator into the encoder's word scan was evaluated; the
+  validator compute dominates the second pass, so the gain is small.
 - Interface Marshal against a build that omits the parity rules: sorted keys
   and escape, measured above.

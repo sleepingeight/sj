@@ -75,23 +75,21 @@ func TestPBTScanIndexesWithOptionsContracts(t *testing.T) {
 			t.Fatalf("input %q: base error %v is not *sj.Error", b[:n], baseErr)
 		}
 
-		switch {
-		case optErr == nil:
-			if baseErr != nil {
-				t.Fatalf("input %q: options succeeded, base failed: %v", b[:n], baseErr)
+		if optSE != nil && optSE.Code == sj.CodeOK {
+			t.Fatalf("input %q: non-nil error with CodeOK", b[:n])
+		}
+		switch baseErr {
+		case nil:
+			if optErr != nil {
+				t.Fatalf("input %q: options failed %v, base succeeded", b[:n], optErr)
 			}
 			if !slices.Equal(opts, want) || !slices.Equal(base, want) {
 				t.Fatalf("input %q: indexes opts=%v base=%v, want %v",
 					b[:n], opts, base, want)
 			}
-			if !res.UTF8OK {
-				t.Fatalf("input %q: options succeeded with UTF8OK=false", b[:n])
-			}
-			// The scanner tolerates a truncated multi-byte sequence at the very end.
-			// Streaming callers can then carry it to the chunk that follows. This
-			// matches validPrefixAllowIncomplete.
-			if got := sjutf8.ValidPrefixWithIncompleteTail(b[:n], n); !got {
-				t.Fatalf("input %q: options accepted invalid UTF-8", b[:n])
+			if res.UTF8OK != sjutf8.Valid(b[:n]) {
+				t.Fatalf("input %q: UTF8OK=%v, want %v",
+					b[:n], res.UTF8OK, sjutf8.Valid(b[:n]))
 			}
 			if wantBackslash := bytes.ContainsRune(b[:n], '\\'); res.SawBackslash != wantBackslash {
 				t.Fatalf("input %q: SawBackslash=%v, want %v",
@@ -109,28 +107,10 @@ func TestPBTScanIndexesWithOptionsContracts(t *testing.T) {
 					t.Fatalf("input %q: indexes not sorted: %v", b[:n], opts)
 				}
 			}
-		case sj.CodeOf(optErr) == sj.CodeUTF8:
-			if baseErr != nil {
-				// One path can report a structural error before UTF-8 validation.
-				// The plain scanner must report the structural error. Here, check
-				// only the bounds.
-				if baseSE.Offset < -1 || baseSE.Offset > int64(n) {
-					t.Fatalf("input %q: base error offset %d out of bounds",
-						b[:n], baseSE.Offset)
-				}
-			}
-			if optSE.Offset < -1 || optSE.Offset > int64(n) {
-				t.Fatalf("input %q: UTF-8 error offset %d out of bounds",
-					b[:n], optSE.Offset)
-			}
-			if sjutf8.Valid(b[:n]) {
-				t.Fatalf("input %q: CodeUTF8 for valid UTF-8", b[:n])
-			}
 		default:
-			if optSE.Code == sj.CodeOK {
-				t.Fatalf("input %q: non-nil error with CodeOK", b[:n])
-			}
-			if baseErr == nil || baseSE.Code != optSE.Code ||
+			// The options scan reports the same structural error as the plain
+			// scan. Invalid UTF-8 is not an error.
+			if optErr == nil || baseSE.Code != optSE.Code ||
 				baseSE.Offset != optSE.Offset {
 				t.Fatalf("input %q: options error %v, base error %v, reference %v",
 					b[:n], optErr, baseErr, wantErr)
@@ -138,6 +118,11 @@ func TestPBTScanIndexesWithOptionsContracts(t *testing.T) {
 			if !slices.Equal(opts, base) {
 				t.Fatalf("input %q: options indexes %v != base %v on error",
 					b[:n], opts, base)
+			}
+			if baseSE.Code == sj.CodeUnclosedString &&
+				res.UTF8OK != sjutf8.ValidPrefixWithIncompleteTail(b[:n], n) {
+				t.Fatalf("input %q: unclosed UTF8OK=%v, want %v",
+					b[:n], res.UTF8OK, sjutf8.ValidPrefixWithIncompleteTail(b[:n], n))
 			}
 		}
 

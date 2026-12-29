@@ -105,11 +105,20 @@ func TestMarshalHTMLEscapeParity(t *testing.T) {
 	})
 }
 
-func TestMarshalPreservesInvalidUTF8(t *testing.T) {
+func TestMarshalReplacesInvalidUTF8(t *testing.T) {
 	got := marshalString(t, "a\xffb<")
-	const want = "\"a\xffb\\u003c\""
+	const want = "\"a\ufffdb\\u003c\""
 	if got != want {
 		t.Fatalf("Marshal invalid UTF-8 = %q, want %q", got, want)
+	}
+	// MarshalFast keeps the raw bytes.
+	fast, err := MarshalFast("a\xffb<")
+	if err != nil {
+		t.Fatalf("MarshalFast: %v", err)
+	}
+	const wantFast = "\"a\xffb<\""
+	if string(fast) != wantFast {
+		t.Fatalf("MarshalFast invalid UTF-8 = %q, want %q", fast, wantFast)
 	}
 }
 

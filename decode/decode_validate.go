@@ -245,10 +245,16 @@ func (s *validationStack) set(depth int, isArray bool) {
 		return
 	}
 	idx := depth - len(s.small) - 1
-	if idx >= len(s.heap) {
+	// Grow geometrically, and extend the length only to the depth in use. A
+	// deep document then makes O(log depth) allocations and not one growth per
+	// level. The entries are written before they are read, so extending the
+	// length needs no clearing of the new bytes.
+	if idx >= cap(s.heap) {
 		grow := make([]uint8, idx+1, (idx+1)*2)
 		copy(grow, s.heap)
 		s.heap = grow
+	} else if idx >= len(s.heap) {
+		s.heap = s.heap[:idx+1]
 	}
 	s.heap[idx] = v
 }
@@ -510,11 +516,9 @@ var validJSONHexByte = func() (t [256]bool) {
 
 // ValidJSON reports whether b is a valid JSON text. It parses b in place in a
 // single pass with no padding, copy, or index buffer. Like encoding/json, it
-// accepts lone surrogate escapes and out-of-range numbers, enforces the
-// 10000-level nesting limit, and rejects a leading UTF-8 BOM. Unlike
-// encoding/json.Valid, it also rejects invalid UTF-8 anywhere in b, including
-// inside strings, as RFC 8259 section 8.1 requires. This keeps Valid in
-// agreement with Unmarshal.
+// accepts invalid UTF-8 inside strings, accepts lone surrogate escapes and
+// out-of-range numbers, enforces the 10000-level nesting limit, and rejects a
+// leading UTF-8 BOM.
 func ValidJSON(b []byte) bool {
 	n := len(b)
 	i := 0
@@ -747,47 +751,6 @@ func validJSONNumber(b []byte, i int) (int, bool) {
 	return i, true
 }
 
-// validJSONUTF8 validates the UTF-8 sequence starting at b[i] and returns the
-// index just past it.
-func validJSONUTF8(b []byte, i int) (int, bool) {
-	n := len(b)
-	c := b[i]
-	switch {
-	case c < 0xC2:
-		return 0, false
-	case c < 0xE0:
-		if i+1 >= n || b[i+1]&0xC0 != 0x80 {
-			return 0, false
-		}
-		return i + 2, true
-	case c < 0xF0:
-		if i+2 >= n {
-			return 0, false
-		}
-		c1 := b[i+1]
-		if c1&0xC0 != 0x80 || b[i+2]&0xC0 != 0x80 {
-			return 0, false
-		}
-		if (c == 0xE0 && c1 < 0xA0) || (c == 0xED && c1 >= 0xA0) {
-			return 0, false
-		}
-		return i + 3, true
-	case c < 0xF5:
-		if i+3 >= n {
-			return 0, false
-		}
-		c1 := b[i+1]
-		if c1&0xC0 != 0x80 || b[i+2]&0xC0 != 0x80 || b[i+3]&0xC0 != 0x80 {
-			return 0, false
-		}
-		if (c == 0xF0 && c1 < 0x90) || (c == 0xF4 && c1 >= 0x90) {
-			return 0, false
-		}
-		return i + 4, true
-	}
-	return 0, false
-}
-
 // validSpecialMask returns 0x80 in each byte lane of word that may need
 // individual attention inside a JSON string. Those bytes are '"', '\\', a
 // control byte, and a byte >= 0x80. The mask can set extra lanes where a lane
@@ -803,7 +766,8 @@ func validSpecialMask(word uint64) uint64 {
 }
 
 // validJSONString scans the body of a JSON string starting at b[i], just past
-// its opening quote. It checks escapes, control bytes, and UTF-8 validity.
+// its opening quote. It checks escapes and control bytes. Like
+// encoding/json.Valid, it accepts invalid UTF-8 inside a string.
 func validJSONString(b []byte, i int) (int, bool) {
 	n := len(b)
 	p := unsafe.Pointer(unsafe.SliceData(b))
@@ -849,13 +813,9 @@ func validJSONString(b []byte, i int) (int, bool) {
 			}
 		case c < 0x20:
 			return 0, false
-		case c >= 0x80:
-			next, ok := validJSONUTF8(b, i)
-			if !ok {
-				return 0, false
-			}
-			i = next
 		default:
+			// Bytes with the high bit set are not a syntax error. encoding/json.Valid
+			// accepts invalid UTF-8 inside strings, and so does this scanner.
 			i++
 		}
 	}
@@ -863,10 +823,14 @@ func validJSONString(b []byte, i int) (int, bool) {
 
 func validStackSet(extra []uint8, depth int, isArr bool) []uint8 {
 	i := depth - 65
-	if i >= len(extra) {
+	// Compare against the capacity, so a deep document grows the table
+	// geometrically and not once per level.
+	if i >= cap(extra) {
 		grow := make([]uint8, i+1, max(2*i+1, 16))
 		copy(grow, extra)
 		extra = grow
+	} else if i >= len(extra) {
+		extra = extra[:i+1]
 	}
 	if isArr {
 		extra[i] = 1

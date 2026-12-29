@@ -26,12 +26,11 @@
 // is an alias of encoding/json.Number with the same literal semantics.
 // SyntaxError and UnmarshalTypeError are aliases of the encoding/json types.
 //
+// Invalid UTF-8 in Go strings and in JSON strings is replaced by U+FFFD byte
+// by byte, the same as encoding/json.
+//
 // The other differences:
 //
-//   - Invalid UTF-8: Marshal preserves invalid UTF-8 bytes verbatim and does
-//     not replace them with U+FFFD. Unmarshal rejects invalid UTF-8 in JSON
-//     strings and does not replace it with U+FFFD. encoding/json replaces
-//     each invalid byte with U+FFFD on Unmarshal.
 //   - Cyclic pointers: the encoder does not detect them, and the stack can
 //     overflow without an UnsupportedValueError.
 //   - Unmarshal stops at the first type error. It does not continue with the
@@ -220,11 +219,10 @@ func Unmarshal(data []byte, v any) error {
 
 // UnmarshalFast is like Unmarshal, but it skips UTF-8 validation of the whole
 // document. It accepts invalid UTF-8 byte sequences inside JSON strings and
-// keeps them verbatim in decoded strings instead of a syntax error. This
-// behavior matches the default behavior of Sonic. JSON grammar, number and
-// escape syntax, depth limits, all type checks, and every error type
-// otherwise match Unmarshal. Unmarshal remains the encoding/json-compatible
-// default, and Valid rejects invalid UTF-8.
+// keeps them verbatim in decoded strings, instead of replacing each invalid
+// byte with U+FFFD as Unmarshal does. JSON grammar, number and escape syntax,
+// depth limits, all type checks, and every error type otherwise match
+// Unmarshal. Unmarshal remains the encoding/json-compatible default.
 func UnmarshalFast(data []byte, v any) error {
 	if err := decode.UnmarshalJSONFast(data, v); err != nil {
 		return mapUnmarshalError(err, data, v)
@@ -233,10 +231,9 @@ func UnmarshalFast(data []byte, v any) error {
 }
 
 // Valid reports whether data is a valid JSON encoding. It matches
-// encoding/json.Valid, with these differences. It rejects invalid UTF-8 inside
-// strings, as section 8.1 of RFC 8259 specifies. It rejects a UTF-8 BOM. It
-// accepts lone surrogate escapes and out-of-range number literals. It allows
-// a depth of up to 10000 levels.
+// encoding/json.Valid: it accepts invalid UTF-8 inside strings. It rejects a
+// UTF-8 BOM. It accepts lone surrogate escapes and out-of-range number
+// literals. It allows a depth of up to 10000 levels.
 func Valid(data []byte) bool {
 	return decode.ValidJSON(data)
 }

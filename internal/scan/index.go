@@ -3,8 +3,10 @@ package scan
 // Options selects optional work for a scan. With the zero value, the scan only
 // produces the structural indexes.
 type Options struct {
-	// ValidateUTF8 checks UTF-8 during the scan. It does not need a separate
-	// validation pass.
+	// ValidateUTF8 reports whether the scanned bytes are valid UTF-8. The scan
+	// does not report invalid UTF-8 as an error. Callers that reject invalid
+	// UTF-8 check Result.UTF8OK; callers that replace invalid UTF-8 bytes with
+	// U+FFFD use Result.UTF8OK to pick the slow path.
 	ValidateUTF8 bool
 	// PadScratch is reusable storage for the padded tail of small inputs.
 	PadScratch *[512]byte
@@ -18,7 +20,9 @@ type Options struct {
 }
 
 // Result reports optional scan results. UTF8OK is true when the caller does
-// not request validation or the scanned bytes are valid UTF-8.
+// not request validation or the scanned bytes are valid UTF-8. Invalid UTF-8
+// is not a structural error: the scan still succeeds and reports UTF8OK as
+// false.
 type Result struct {
 	SawBackslash   bool
 	UTF8OK         bool
@@ -34,8 +38,9 @@ type Result struct {
 // Each offset goes into the result in input order. On malformed input, the
 // call returns the offsets that it emitted before the error and an *sj.Error
 // whose code is CodeSyntax, CodeUnescapedChars, or CodeUnclosedString. UTF8OK
-// then reports the validated prefix. The two sentinels go into the result only
-// on success.
+// then reports the UTF-8 state of the scanned bytes. The two sentinels go into
+// the result only on success. Invalid UTF-8 is never an error from this
+// function. Check Result.UTF8OK when the caller needs valid UTF-8.
 //
 // The caller must pass 0 <= n <= len(b). The scan ignores bytes beyond b[:n].
 func IndexesWithOptions(

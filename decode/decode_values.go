@@ -38,8 +38,14 @@ func (it *iterator) valueTypeAt(pos int) (jsonType, error) {
 }
 
 // countArrayAt counts the array elements at index pos, matching
-// Array.CountElements.
+// Array.CountElements. The syntax walk records the bounds of every container
+// in the document, so a call counts the top-level elements of the array while
+// jumping over nested containers, which keeps nested and recursive documents
+// linear.
 func (it *iterator) countArrayAt(pos int) (int, error) {
+	if n, ok := it.containerCountAt(pos); ok {
+		return n, nil
+	}
 	total := it.count()
 	maxDepth := int(it.maxDepth & depthMask)
 	p := pos + 1
@@ -113,14 +119,14 @@ func (it *iterator) decodeStringAt(pos int) (string, error) {
 	end := it.at(pos+1) + 1
 	body := it.b[start+1 : end-1]
 	if it.noBackslash {
-		return string(body), nil
+		return it.fixString(string(body)), nil
 	}
 	if len(body) < 16 {
 		if !hasBackslash(body) {
-			return string(body), nil
+			return it.fixString(string(body)), nil
 		}
 	} else if bytes.IndexByte(body, '\\') < 0 {
-		return string(body), nil
+		return it.fixString(string(body)), nil
 	}
 	it.scratch = it.scratch[:0]
 	out, err := sjstrings.UnescapeString(it.b, start, end, it.scratch)
@@ -128,7 +134,7 @@ func (it *iterator) decodeStringAt(pos int) (string, error) {
 		return "", err
 	}
 	it.scratch = out
-	return string(out), nil
+	return it.fixString(string(out)), nil
 }
 
 // bytesToStringView makes a string from a slice without a copy. No code may
@@ -175,6 +181,7 @@ func (it *iterator) decodeStringAppendRange(start, end int, dst []byte) ([]byte,
 		} else {
 			dst = append(dst, it.b[bodyStart:bodyStart+bodyLen]...)
 		}
+		dst = it.fixUTF8Buf(dst, base)
 		return dst, bytesToStringView(dst[base:]), nil
 	}
 	if bodyLen <= 8 {
@@ -189,16 +196,19 @@ func (it *iterator) decodeStringAppendRange(start, end int, dst []byte) ([]byte,
 				} else {
 					dst = append(dst, it.b[bodyStart:bodyStart+bodyLen]...)
 				}
+				dst = it.fixUTF8Buf(dst, base)
 				return dst, bytesToStringView(dst[base:]), nil
 			}
 		} else if !hasBackslash(it.b[bodyStart : bodyStart+bodyLen]) {
 			base := len(dst)
 			dst = append(dst, it.b[bodyStart:bodyStart+bodyLen]...)
+			dst = it.fixUTF8Buf(dst, base)
 			return dst, bytesToStringView(dst[base:]), nil
 		}
 	} else if !hasBackslashAt(it.b, bodyStart, bodyLen) {
 		base := len(dst)
 		dst = append(dst, it.b[bodyStart:bodyStart+bodyLen]...)
+		dst = it.fixUTF8Buf(dst, base)
 		return dst, bytesToStringView(dst[base:]), nil
 	}
 	base := len(dst)
@@ -206,6 +216,7 @@ func (it *iterator) decodeStringAppendRange(start, end int, dst []byte) ([]byte,
 	if err != nil {
 		return dst, "", err
 	}
+	out = it.fixUTF8Buf(out, base)
 	return out, bytesToStringView(out[base:]), nil
 }
 

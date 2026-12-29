@@ -29,17 +29,75 @@ func (o *marshalOut) encSlice(base unsafe.Pointer, p *marshalPlan) {
 	n := sh.len
 	elemSize := p.sliceElemSize
 	data := sh.data
-	if p.elemPlan.op == opStruct && !p.elemPlan.hasPath && p.elemPlan.maxBytes >= 0 {
-		o.writeByte('[')
-		for i := range n {
-			o.encStructBounded(unsafe.Add(data, uintptr(i)*elemSize),
-				p.elemPlan, i > 0)
-			if o.err != nil {
+	ep := p.elemPlan
+	switch ep.op {
+	case opStruct:
+		if !ep.hasPath {
+			if ep.maxBytes >= 0 {
+				o.writeByte('[')
+				for i := range n {
+					o.encStructBounded(unsafe.Add(data, uintptr(i)*elemSize),
+						ep, i > 0)
+					if o.err != nil {
+						return
+					}
+				}
+				o.writeByte(']')
 				return
 			}
+			o.writeByte('[')
+			for i := range n {
+				if i > 0 {
+					o.writeByte(',')
+				}
+				o.encStruct(unsafe.Add(data, uintptr(i)*elemSize), ep, true)
+				if o.err != nil {
+					return
+				}
+			}
+			o.writeByte(']')
+			return
 		}
-		o.writeByte(']')
-		return
+	case opPointer:
+		// Pointer to struct elements: read the pointer here instead of
+		// running the generic plan dispatch for every element.
+		e := ep.elemPlan
+		if e.op == opStruct && !e.hasPath {
+			o.writeByte('[')
+			if e.maxBytes >= 0 {
+				for i := range n {
+					if i > 0 {
+						o.writeByte(',')
+					}
+					ptr := *(*unsafe.Pointer)(unsafe.Add(data, uintptr(i)*elemSize))
+					if ptr == nil {
+						o.writeNull()
+						continue
+					}
+					o.encStructBounded(ptr, e, true)
+					if o.err != nil {
+						return
+					}
+				}
+			} else {
+				for i := range n {
+					if i > 0 {
+						o.writeByte(',')
+					}
+					ptr := *(*unsafe.Pointer)(unsafe.Add(data, uintptr(i)*elemSize))
+					if ptr == nil {
+						o.writeNull()
+						continue
+					}
+					o.encStruct(ptr, e, true)
+					if o.err != nil {
+						return
+					}
+				}
+			}
+			o.writeByte(']')
+			return
+		}
 	}
 	o.writeByte('[')
 	for i := range n {
@@ -589,6 +647,14 @@ func (o *marshalOut) appendMapKey(kptr unsafe.Pointer, p *marshalPlan, keyVal re
 		o.buf = number.AppendUintDecimal(o.buf, loadUnsigned(kptr, p.mapKeyKind))
 		o.buf = append(o.buf, '"', ':')
 		return true
+	case reflect.Interface:
+		s, ok := o.interfaceMapKeyText(keyVal)
+		if !ok {
+			return false
+		}
+		o.writeString(s)
+		o.writeByte(':')
+		return o.err == nil
 	default:
 		return o.appendMapTextKey(keyVal)
 	}

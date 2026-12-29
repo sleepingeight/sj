@@ -279,7 +279,13 @@ func (s *anyValidateState) objectAt(it *iterator, pos, depth int) (any, int, boo
 			return nil, 0, false
 		}
 	}
-	out := make(map[string]any, n+it.countObjectMembersExact(p))
+	size := n
+	if total, ok := it.containerCountAt(pos); ok {
+		size = total
+	} else {
+		size += it.countObjectMembersExact(p)
+	}
+	out := make(map[string]any, size)
 	for i := range n {
 		out[kbuf[i]] = vbuf[i]
 	}
@@ -347,6 +353,7 @@ func tryDecodeRootAnyValidating(v jsonValue, out any) bool {
 		},
 		maxDepth: int(it.maxDepth & depthMask),
 	}
+	it.buildMetaOnCount = true
 	val, next, ok := st.value(it, 0, 0)
 	if !ok || next != total {
 		return false

@@ -26,39 +26,39 @@
 <line x1="360.0" y1="626.0" x2="1250.0" y2="626.0" stroke="#3a424c" stroke-width="1.0"/>
 <text x="336.0" y="209.0" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="23" fill="#e8eef5" text-anchor="end" font-weight="400">sj</text>
 <text x="336.0" y="227.0" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" fill="#8b949e" text-anchor="end" font-weight="400">pure Go</text>
-<rect x="360.0" y="196.0" width="229.3" height="30.0" fill="#58a6f7"/>
-<text x="603.3" y="219.0" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="23" fill="#e8eef5" text-anchor="start" font-weight="500">0.32×</text>
-<text x="336.0" y="257.0" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="23" fill="#e8eef5" text-anchor="end" font-weight="400">SonicJSON</text>
-<text x="336.0" y="275.0" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" fill="#8b949e" text-anchor="end" font-weight="400">assembly</text>
-<rect x="360.0" y="244.0" width="410.8" height="30.0" fill="#3c444e"/>
-<text x="784.8" y="267.0" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="23" fill="#e8eef5" text-anchor="start" font-weight="400">0.58×</text>
-<text x="336.0" y="305.0" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="23" fill="#e8eef5" text-anchor="end" font-weight="400">JSONIterator</text>
-<text x="336.0" y="323.0" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" fill="#8b949e" text-anchor="end" font-weight="400">pure Go</text>
-<rect x="360.0" y="292.0" width="484.2" height="30.0" fill="#3c444e"/>
-<text x="858.2" y="315.0" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="23" fill="#e8eef5" text-anchor="start" font-weight="400">0.68×</text>
-<text x="336.0" y="353.0" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="23" fill="#e8eef5" text-anchor="end" font-weight="400">SonnetJSON</text>
+<rect x="360.0" y="196.0" width="205.1" height="30.0" fill="#58a6f7"/>
+<text x="579.1" y="219.0" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="23" fill="#e8eef5" text-anchor="start" font-weight="500">0.29×</text>
+<text x="336.0" y="257.0" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="23" fill="#e8eef5" text-anchor="end" font-weight="400">GoJSON</text>
+<text x="336.0" y="275.0" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" fill="#8b949e" text-anchor="end" font-weight="400">pure Go</text>
+<rect x="360.0" y="244.0" width="309.7" height="30.0" fill="#3c444e"/>
+<text x="683.7" y="267.0" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="23" fill="#e8eef5" text-anchor="start" font-weight="400">0.43×</text>
+<text x="336.0" y="305.0" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="23" fill="#e8eef5" text-anchor="end" font-weight="400">SonicJSON</text>
+<text x="336.0" y="323.0" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" fill="#8b949e" text-anchor="end" font-weight="400">assembly</text>
+<rect x="360.0" y="292.0" width="373.8" height="30.0" fill="#3c444e"/>
+<text x="747.8" y="315.0" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="23" fill="#e8eef5" text-anchor="start" font-weight="400">0.53×</text>
+<text x="336.0" y="353.0" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="23" fill="#e8eef5" text-anchor="end" font-weight="400">JSONIterator</text>
 <text x="336.0" y="371.0" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" fill="#8b949e" text-anchor="end" font-weight="400">pure Go</text>
-<rect x="360.0" y="340.0" width="526.2" height="30.0" fill="#3c444e"/>
-<text x="900.2" y="363.0" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="23" fill="#e8eef5" text-anchor="start" font-weight="400">0.74×</text>
-<text x="336.0" y="401.0" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="23" fill="#e8eef5" text-anchor="end" font-weight="400">GoJSON</text>
+<rect x="360.0" y="340.0" width="423.6" height="30.0" fill="#3c444e"/>
+<text x="797.6" y="363.0" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="23" fill="#e8eef5" text-anchor="start" font-weight="400">0.59×</text>
+<text x="336.0" y="401.0" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="23" fill="#e8eef5" text-anchor="end" font-weight="400">SonnetJSON</text>
 <text x="336.0" y="419.0" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" fill="#8b949e" text-anchor="end" font-weight="400">pure Go</text>
-<rect x="360.0" y="388.0" width="563.2" height="30.0" fill="#3c444e"/>
-<text x="937.2" y="411.0" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="23" fill="#e8eef5" text-anchor="start" font-weight="400">0.79×</text>
+<rect x="360.0" y="388.0" width="512.6" height="30.0" fill="#3c444e"/>
+<text x="886.6" y="411.0" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="23" fill="#e8eef5" text-anchor="start" font-weight="400">0.72×</text>
 <text x="336.0" y="449.0" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="23" fill="#e8eef5" text-anchor="end" font-weight="400">encoding/json/v2</text>
 <text x="336.0" y="467.0" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" fill="#8b949e" text-anchor="end" font-weight="400">stdlib experiment</text>
-<rect x="360.0" y="436.0" width="564.6" height="30.0" fill="#3c444e"/>
-<text x="938.6" y="459.0" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="23" fill="#e8eef5" text-anchor="start" font-weight="400">0.79×</text>
-<text x="336.0" y="497.0" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="23" fill="#e8eef5" text-anchor="end" font-weight="400">encoding/json</text>
-<text x="336.0" y="515.0" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" fill="#8b949e" text-anchor="end" font-weight="400">stdlib</text>
-<rect x="360.0" y="484.0" width="712.0" height="30.0" fill="#3c444e"/>
-<text x="1086.0" y="507.0" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="23" fill="#e8eef5" text-anchor="start" font-weight="400">1.00×</text>
+<rect x="360.0" y="436.0" width="561.1" height="30.0" fill="#3c444e"/>
+<text x="935.1" y="459.0" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="23" fill="#e8eef5" text-anchor="start" font-weight="400">0.79×</text>
+<text x="336.0" y="497.0" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="23" fill="#e8eef5" text-anchor="end" font-weight="400">SegmentJSON</text>
+<text x="336.0" y="515.0" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" fill="#8b949e" text-anchor="end" font-weight="400">pure Go</text>
+<rect x="360.0" y="484.0" width="642.2" height="30.0" fill="#3c444e"/>
+<text x="1016.2" y="507.0" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="23" fill="#e8eef5" text-anchor="start" font-weight="400">0.90×</text>
 <text x="336.0" y="545.0" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="23" fill="#e8eef5" text-anchor="end" font-weight="400">encoding/json (v1-in-v2)</text>
 <text x="336.0" y="563.0" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" fill="#8b949e" text-anchor="end" font-weight="400">stdlib experiment</text>
-<rect x="360.0" y="532.0" width="717.0" height="30.0" fill="#3c444e"/>
-<text x="1091.0" y="555.0" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="23" fill="#e8eef5" text-anchor="start" font-weight="400">1.01×</text>
-<text x="336.0" y="593.0" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="23" fill="#e8eef5" text-anchor="end" font-weight="400">SegmentJSON</text>
-<text x="336.0" y="611.0" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" fill="#8b949e" text-anchor="end" font-weight="400">pure Go</text>
-<rect x="360.0" y="580.0" width="724.8" height="30.0" fill="#3c444e"/>
-<text x="1098.8" y="603.0" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="23" fill="#e8eef5" text-anchor="start" font-weight="400">1.02×</text>
+<rect x="360.0" y="532.0" width="709.2" height="30.0" fill="#3c444e"/>
+<text x="1083.2" y="555.0" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="23" fill="#e8eef5" text-anchor="start" font-weight="400">1.00×</text>
+<text x="336.0" y="593.0" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="23" fill="#e8eef5" text-anchor="end" font-weight="400">encoding/json</text>
+<text x="336.0" y="611.0" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" fill="#8b949e" text-anchor="end" font-weight="400">stdlib</text>
+<rect x="360.0" y="580.0" width="712.0" height="30.0" fill="#3c444e"/>
+<text x="1086.0" y="603.0" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="23" fill="#e8eef5" text-anchor="start" font-weight="400">1.00×</text>
 <text x="805.0" y="702.0" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="22" fill="#8b949e" text-anchor="middle" font-weight="400">Time relative to encoding/json (lower is better)</text>
 </svg>

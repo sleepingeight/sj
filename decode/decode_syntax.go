@@ -69,6 +69,22 @@ func validateSyntaxWalkMode(it *iterator, start int, checkTokens bool) (int, int
 	var off, end, q, kend, co int
 	var strBytes int
 	var c, sc byte
+	// arrMeta records the extent of every container, keyed by the index of
+	// its opening bracket and holding the index of its closing bracket.
+	// arrCount holds the exact top-level element or member count of the same
+	// container, so counting and skipping are O(1) lookups on nested and
+	// recursive documents. Recording costs one append per container open, one
+	// increment per finished value, and one store per container close. The
+	// scratch belongs to the iterator and is reset, not cleared, so this adds
+	// no allocation.
+	recordArrays := !it.noArrMeta
+	it.buildMetaOnCount = false
+	it.metaFromIndex = false
+	if recordArrays {
+		it.arrMeta = it.arrMeta[:0]
+		it.arrCount = it.arrCount[:0]
+		it.arrCursor = 0
+	}
 
 	if pos >= count {
 		return 0, 0, it.syntaxErr(sj.CodeIncomplete, int64(n))
@@ -117,12 +133,31 @@ value:
 			return 0, 0, it.syntaxErr(sj.CodeDepth, int64(off))
 		}
 		stack.set(depth, false)
+		if recordArrays {
+			if depth < len(it.arrEntry) {
+				it.arrEntry[depth] = uint32(len(it.arrMeta))
+				it.arrMeta = append(it.arrMeta, uint64(uint32(pos))<<32)
+				it.arrCount = append(it.arrCount, 0)
+				it.arrDepthCount[depth] = 0
+			} else {
+				it.beginContainerMeta(depth, pos)
+			}
+		}
 		pos++
 		if pos >= count {
 			return 0, 0, it.syntaxErr(sj.CodeIncomplete, int64(n))
 		}
 		q = int(*(*uint32)(unsafe.Add(idxp, uintptr(pos)*4))) - base
 		if *(*byte)(unsafe.Add(bp, uintptr(q))) == '}' {
+			if recordArrays {
+				if depth < len(it.arrEntry) {
+					idx := it.arrEntry[depth]
+					it.arrCount[idx] = it.arrDepthCount[depth]
+					it.arrMeta[idx] |= uint64(uint32(pos))
+				} else {
+					it.closeContainerMeta(depth, pos)
+				}
+			}
 			depth--
 			pos++
 			goto afterValue
@@ -162,12 +197,31 @@ value:
 			return 0, 0, it.syntaxErr(sj.CodeDepth, int64(off))
 		}
 		stack.set(depth, true)
+		if recordArrays {
+			if depth < len(it.arrEntry) {
+				it.arrEntry[depth] = uint32(len(it.arrMeta))
+				it.arrMeta = append(it.arrMeta, uint64(uint32(pos))<<32)
+				it.arrCount = append(it.arrCount, 0)
+				it.arrDepthCount[depth] = 0
+			} else {
+				it.beginContainerMeta(depth, pos)
+			}
+		}
 		pos++
 		if pos >= count {
 			return 0, 0, it.syntaxErr(sj.CodeIncomplete, int64(n))
 		}
 		q = int(*(*uint32)(unsafe.Add(idxp, uintptr(pos)*4))) - base
 		if *(*byte)(unsafe.Add(bp, uintptr(q))) == ']' {
+			if recordArrays {
+				if depth < len(it.arrEntry) {
+					idx := it.arrEntry[depth]
+					it.arrCount[idx] = it.arrDepthCount[depth]
+					it.arrMeta[idx] |= uint64(uint32(pos))
+				} else {
+					it.closeContainerMeta(depth, pos)
+				}
+			}
 			depth--
 			pos++
 			goto afterValue
@@ -206,6 +260,13 @@ afterValue:
 	if depth == 0 {
 		return pos, strBytes, nil
 	}
+	if recordArrays {
+		if depth < len(it.arrEntry) {
+			it.arrDepthCount[depth]++
+		} else {
+			it.arrCount[*it.arrEntrySlot(depth)]++
+		}
+	}
 	if pos >= count {
 		return 0, 0, it.syntaxErr(sj.CodeIncomplete, int64(n))
 	}
@@ -213,6 +274,15 @@ afterValue:
 	sc = *(*byte)(unsafe.Add(bp, uintptr(q)))
 	if stack.isArray(depth) {
 		if sc == ']' {
+			if recordArrays {
+				if depth < len(it.arrEntry) {
+					idx := it.arrEntry[depth]
+					it.arrCount[idx] = it.arrDepthCount[depth]
+					it.arrMeta[idx] |= uint64(uint32(pos))
+				} else {
+					it.closeContainerMeta(depth, pos)
+				}
+			}
 			depth--
 			pos++
 			goto afterValue
@@ -227,6 +297,15 @@ afterValue:
 		goto value
 	}
 	if sc == '}' {
+		if recordArrays {
+			if depth < len(it.arrEntry) {
+				idx := it.arrEntry[depth]
+				it.arrCount[idx] = it.arrDepthCount[depth]
+				it.arrMeta[idx] |= uint64(uint32(pos))
+			} else {
+				it.closeContainerMeta(depth, pos)
+			}
+		}
 		depth--
 		pos++
 		goto afterValue

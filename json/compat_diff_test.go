@@ -298,12 +298,12 @@ func TestMarshalDifferential(t *testing.T) {
 	}
 
 	// The encoder escapes HTML by default, as in encoding/json. Invalid UTF-8
-	// is a documented deviation that keeps bytes verbatim.
+	// is replaced by U+FFFD, the same as encoding/json.
 	if got, err := sjjson.Marshal("<>&\u2028\u2029"); err != nil ||
 		string(got) != `"\u003c\u003e\u0026\u2028\u2029"` {
 		t.Fatalf("Marshal html = %q, %v", got, err)
 	}
-	if got, err := sjjson.Marshal("a\xffb"); err != nil || string(got) != "\"a\xffb\"" {
+	if got, err := sjjson.Marshal("a\xffb"); err != nil || string(got) != "\"a\uFFFDb\"" {
 		t.Fatalf("Marshal invalid utf8 = %q, %v", got, err)
 	}
 	// Non-finite floats report an UnsupportedValueError like encoding/json.
@@ -519,14 +519,14 @@ func TestUnmarshalDifferential(t *testing.T) {
 		}
 	}
 
-	// Documented deviation: the decoder rejects invalid UTF-8 in the input.
-	// encoding/json replaces it with U+FFFD.
-	var s string
-	if err := stdjson.Unmarshal([]byte("\"a\xffb\""), &s); err != nil {
+	// The decoder replaces invalid UTF-8 in a string with U+FFFD, the same as
+	// encoding/json.
+	var s, stdS string
+	if err := stdjson.Unmarshal([]byte("\"a\xffb\""), &stdS); err != nil {
 		t.Fatalf("stdlib invalid utf8: %v", err)
 	}
-	if err := sjjson.Unmarshal([]byte("\"a\xffb\""), &s); err == nil {
-		t.Fatal("sj Unmarshal accepted invalid UTF-8; expected rejection (documented)")
+	if err := sjjson.Unmarshal([]byte("\"a\xffb\""), &s); err != nil || s != stdS {
+		t.Fatalf("sj Unmarshal invalid utf8 = %q, %v; want %q", s, err, stdS)
 	}
 }
 

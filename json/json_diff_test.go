@@ -17,7 +17,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-	"unicode/utf8"
 
 	"pgregory.net/rapid"
 
@@ -42,11 +41,12 @@ func diffHasBOM(b []byte) bool {
 }
 
 // diffKnownStrictDivergence reports whether sj/json is stricter than
-// encoding/json for data. The known cases are invalid UTF-8, UTF-8 BOM
-// prefixes, and numbers outside the float64 range. Lone surrogate escapes are
-// not divergent: both packages accept them and decode them to U+FFFD.
+// encoding/json for data. The known cases are UTF-8 BOM prefixes and numbers
+// outside the float64 range. Lone surrogate escapes and invalid UTF-8 in
+// strings are not divergent: both packages accept them, and both replace
+// invalid UTF-8 with U+FFFD when they decode a string.
 func diffKnownStrictDivergence(data []byte) bool {
-	if !utf8.Valid(data) || diffHasBOM(data) {
+	if diffHasBOM(data) {
 		return true
 	}
 	if !stdjson.Valid(data) {

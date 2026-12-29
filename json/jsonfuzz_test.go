@@ -7,12 +7,10 @@ import (
 	"fmt"
 	"math/rand"
 	"reflect"
-	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
-	"unicode/utf8"
 
 	jsonfuzz "github.com/probelabs/json-fuzz"
 
@@ -266,13 +264,13 @@ func fzHasBOM(b []byte) bool {
 }
 
 // fzDocumentedDivergence reports whether data falls under a divergence listed
-// in the json package documentation. The facade rejects invalid UTF-8, where
-// encoding/json replaces it. The facade also rejects a BOM. Numbers outside
-// the float64 range make Unmarshal into any fail, although the document is
-// syntactically valid. Lone surrogate escapes are not divergent: both
-// packages accept them and decode them to U+FFFD.
+// in the json package documentation. The facade rejects a BOM. Numbers
+// outside the float64 range make Unmarshal into any fail, although the
+// document is syntactically valid. Lone surrogate escapes and invalid UTF-8
+// in strings are not divergent: both packages accept them, and both replace
+// invalid UTF-8 with U+FFFD when they decode a string.
 func fzDocumentedDivergence(data []byte) bool {
-	if !utf8.Valid(data) || fzHasBOM(data) {
+	if fzHasBOM(data) {
 		return true
 	}
 	if !stdjson.Valid(data) {
@@ -328,38 +326,27 @@ func fzCheckValidUnmarshalDifferential(t *testing.T, data []byte) {
 
 // fzValidButUnmarshalFailedIsDocumented reports whether a failure of Unmarshal
 // into any on a Valid document is the documented float64 range limit. The
-// function never tolerates depth errors or other errors.
+// function never tolerates depth errors or other errors. It walks the tokens
+// with UseNumber so that duplicate object keys cannot hide an out-of-range
+// number.
 func fzValidButUnmarshalFailedIsDocumented(data []byte) bool {
 	var stdV any
 	if stdjson.Unmarshal(data, &stdV) == nil {
 		return false
 	}
-	dec := sjjson.NewDecoder(bytes.NewReader(data))
+	dec := stdjson.NewDecoder(bytes.NewReader(data))
 	dec.UseNumber()
-	var v any
-	if err := dec.Decode(&v); err != nil {
-		return false
-	}
-	return fzContainsOutOfFloat64RangeNumber(v)
-}
-
-// fzContainsOutOfFloat64RangeNumber walks a value decoded with UseNumber and
-// looks for a number whose text overflows or underflows the float64 range.
-func fzContainsOutOfFloat64RangeNumber(v any) bool {
-	switch x := v.(type) {
-	case sjjson.Number:
-		_, err := strconv.ParseFloat(string(x), 64)
-		return errors.Is(err, strconv.ErrRange)
-	case []any:
-		return slices.ContainsFunc(x, fzContainsOutOfFloat64RangeNumber)
-	case map[string]any:
-		for _, elem := range x {
-			if fzContainsOutOfFloat64RangeNumber(elem) {
+	for {
+		tok, err := dec.Token()
+		if err != nil {
+			return false
+		}
+		if num, ok := tok.(stdjson.Number); ok {
+			if _, perr := strconv.ParseFloat(string(num), 64); errors.Is(perr, strconv.ErrRange) {
 				return true
 			}
 		}
 	}
-	return false
 }
 
 // ---- facade gate list (A-I) -----------------------------------------------

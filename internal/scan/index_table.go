@@ -683,17 +683,8 @@ func scanIndexesTableState(
 	if st.validate && n >= 0 && n <= len(b) {
 		if err == nil {
 			st.utf8Err = utf8Err
-			if st.utf8Err {
-				if len(idx) >= 2 {
-					idx = idx[:len(idx)-2]
-				}
-				return idx, sj.ErrorAt(sj.CodeUTF8, -1)
-			}
 		} else if sj.CodeOf(err) == sj.CodeUnclosedString {
 			st.utf8Err = !sjutf8.ValidPrefixWithIncompleteTail(b, n)
-			if st.utf8Err {
-				return idx, sj.ErrorAt(sj.CodeUTF8, -1)
-			}
 		}
 	}
 	if err != nil && st.allowUnclosed && sj.CodeOf(err) == sj.CodeUnclosedString {

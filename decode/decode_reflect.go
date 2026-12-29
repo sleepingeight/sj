@@ -359,6 +359,17 @@ func decodeSliceAt(it *iterator, pos int, rv reflect.Value, ctx *decodeContext) 
 		}
 		return next, nil
 	}
+	if elemType.Kind() == reflect.Pointer && (!stdJSON || fresh) {
+		ptrPlan := ctx.plan(elemType.Elem())
+		if ptrPlan.kind == reflect.Struct && !ptrPlan.custom && !ptrPlan.isRawString &&
+			!ptrPlan.isRawMessage {
+			next, err := decodePointerStructSliceAt(it, pos, rv, ptrPlan, ctx)
+			if err != nil {
+				return 0, err
+			}
+			return next, nil
+		}
+	}
 	if rv.Len() == 0 && (!stdJSON || fresh) {
 		if nestedFloatSliceType(rv.Type()) {
 			hdr := (*decodeSliceHeader)(rv.Addr().UnsafePointer())
@@ -377,6 +388,13 @@ func decodeSliceAt(it *iterator, pos int, rv reflect.Value, ctx *decodeContext) 
 	count, err := it.countArrayAt(pos)
 	if err != nil {
 		return 0, err
+	}
+	if count == 0 && pos+1 < it.count() && it.byteAt(pos+1) == ']' {
+		// An empty array yields a non-nil empty slice. Setting the header
+		// directly avoids the allocation that reflect.MakeSlice of a
+		// zero-length slice makes.
+		setDecodeSliceHeader(rv, unsafe.Pointer(&decodeEmptySliceBase), 0, 0)
+		return pos + 2, nil
 	}
 	if stdJSON {
 		// encoding/json resets the length and reuses the existing backing when
@@ -509,6 +527,83 @@ func decodeSliceAt(it *iterator, pos int, rv reflect.Value, ctx *decodeContext) 
 	return p + 1, nil
 }
 
+// decodePointerStructSliceAt decodes a JSON array into a slice of pointers to
+// structs. The element values come from the per-call typed arena, so one
+// chunk allocation backs many elements of one type and every pointer
+// references a distinct struct. The interior pointers keep the chunk
+// reachable after the call, so the elements stay valid.
+func decodePointerStructSliceAt(
+	it *iterator,
+	pos int,
+	rv reflect.Value,
+	elemPlan *decodePlan,
+	ctx *decodeContext,
+) (int, error) {
+	count, err := it.countArrayAt(pos)
+	if err != nil {
+		return 0, err
+	}
+	if count == 0 {
+		// An empty array yields a non-nil empty slice without an allocation.
+		if pos+1 < it.count() && it.byteAt(pos+1) == ']' {
+			setDecodeSliceHeader(rv, unsafe.Pointer(&decodeEmptySliceBase), 0, 0)
+			return pos + 2, nil
+		}
+		return 0, errAt(sj.CodeSyntax, int64(it.at(pos+1)))
+	}
+	// The pointer slots come from the per-call arena of the pointer type when
+	// the arena can supply them, so a document with many small slices of
+	// pointers to one struct type does not allocate a backing per slice.
+	ptrPlan := ctx.plan(rv.Type().Elem())
+	data := ctx.allocTypedBacking(ptrPlan, count)
+	if data == nil {
+		data = reflect.MakeSlice(rv.Type(), count, count).UnsafePointer()
+	}
+	slots := unsafe.Slice((*unsafe.Pointer)(data), count)
+	base := ctx.allocTypedBacking(elemPlan, count)
+	p := pos + 1
+	i := 0
+	for {
+		ok, err := arrayNextValuePos(it, &p)
+		if err != nil {
+			setDecodeSliceHeader(rv, data, i, count)
+			return 0, err
+		}
+		if !ok {
+			break
+		}
+		if i >= count {
+			setDecodeSliceHeader(rv, data, i, count)
+			return 0, errAt(sj.CodeSyntax, int64(it.at(p)))
+		}
+		if it.byteAt(p) == 'n' {
+			p++
+			i++
+			continue
+		}
+		var elemPtr unsafe.Pointer
+		if base != nil {
+			elemPtr = unsafe.Add(base, uintptr(i)*elemPlan.size)
+		} else {
+			elemPtr = reflect.New(elemPlan.t).UnsafePointer()
+		}
+		next, err := decodeStructPtrAt(it, p, elemPtr, elemPlan, ctx)
+		if err != nil {
+			setDecodeSliceHeader(rv, data, i, count)
+			return 0, err
+		}
+		slots[i] = elemPtr
+		p = next
+		i++
+	}
+	if i != count {
+		setDecodeSliceHeader(rv, data, i, count)
+		return 0, errAt(sj.CodeSyntax, int64(it.at(p)))
+	}
+	setDecodeSliceHeader(rv, data, count, count)
+	return p + 1, nil
+}
+
 func decodeMapAt(it *iterator, pos int, rv reflect.Value, ctx *decodeContext) (int, error) {
 	if pos >= it.count() || it.byteAt(pos) != '{' {
 		return 0, sj.ErrorAt(sj.CodeIncorrectType, -1)
@@ -558,6 +653,9 @@ func decodeMapAt(it *iterator, pos int, rv reflect.Value, ctx *decodeContext) (i
 				rv.Set(out)
 			}
 			return 0, err
+		}
+		if it.fixUTF8 {
+			keyBytes = it.fixUTF8Bytes(keyBytes)
 		}
 		kv, err := mapKeyValueOf(keyType, keyKind, keyBytes)
 		if err != nil {
@@ -692,13 +790,19 @@ func decodeStructPtrAtBody(
 		rawStart := directIdxOffset(idxp, ibase, keyPos) + 1
 		rawEnd := directIdxOffset(idxp, ibase, keyPos+1)
 		keyLen := rawEnd - rawStart
+		// One eight-byte load serves the expected-field check, the exact
+		// field scan, and the ASCII folded scan of a key of up to eight bytes.
+		haveWord := keyLen <= 8 && rawStart+8 <= len(b)
+		var keyWord uint64
+		if haveWord {
+			keyWord = binary.LittleEndian.Uint64(b[rawStart:rawStart+8]) & lowByteMask[keyLen]
+		}
 		field := -1
 		if expect < nfields {
 			ef := &fields[expect]
 			if ef.nameLen == keyLen {
-				if keyLen <= 8 && rawStart+8 <= len(b) {
-					w := binary.LittleEndian.Uint64(b[rawStart:rawStart+8]) & lowByteMask[keyLen]
-					if ef.nameWord == w {
+				if haveWord {
+					if ef.nameWord == keyWord {
 						field = expect
 					}
 				} else if equalStringBytes(ef.name, b[rawStart:rawEnd]) {
@@ -707,10 +811,9 @@ func decodeStructPtrAtBody(
 			}
 		}
 		if field < 0 {
-			if nfields <= 8 && keyLen <= 8 && rawStart+8 <= len(b) {
-				w := binary.LittleEndian.Uint64(b[rawStart:rawStart+8]) & lowByteMask[keyLen]
+			if nfields <= 8 && haveWord {
 				for fi := range fields {
-					if fields[fi].nameLen == keyLen && fields[fi].nameWord == w {
+					if fields[fi].nameLen == keyLen && fields[fi].nameWord == keyWord {
 						field = fi
 						break
 					}
@@ -724,6 +827,10 @@ func decodeStructPtrAtBody(
 							break
 						}
 					}
+				} else if haveWord {
+					if fi := plan.lookupFieldWord(keyWord, keyLen); fi >= 0 {
+						field = fi
+					}
 				} else if fi := plan.lookupField(keyBytes); fi >= 0 {
 					field = fi
 				}
@@ -731,12 +838,14 @@ func decodeStructPtrAtBody(
 		}
 		if field < 0 {
 			keyBytes := b[rawStart:rawEnd]
+			rawKey := true
 			if !it.noBackslash && hasBackslash(keyBytes) {
 				var err error
 				keyBytes, err = it.decodeStringBytesAt(keyPos)
 				if err != nil {
 					return 0, err
 				}
+				rawKey = false
 				if nfields <= 8 {
 					for fi := range fields {
 						if equalStringBytes(fields[fi].name, keyBytes) {
@@ -748,8 +857,14 @@ func decodeStructPtrAtBody(
 					field = fi
 				}
 			}
-			if field < 0 {
-				field = lookupFoldedField(fields, keyBytes)
+			if field < 0 && rawKey && haveWord {
+				if fw, ok := foldedKeyWord(keyWord, keyLen); ok {
+					field = plan.lookupFoldedWord(fw, keyLen)
+					keyBytes = nil
+				}
+			}
+			if field < 0 && keyBytes != nil {
+				field = plan.lookupFolded(keyBytes)
 			}
 		}
 		if field < 0 {
@@ -840,6 +955,7 @@ func decodeStructPtrAtBody(
 								}
 								if !hasBs {
 									ctx.arena = buf[:base+bodyLen]
+									ctx.arena = it.fixUTF8Buf(ctx.arena, base)
 									*(*string)(dst) = bytesToStringView(ctx.arena[base:])
 									p = valPos + 2
 									continue

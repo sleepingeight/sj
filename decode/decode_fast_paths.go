@@ -118,10 +118,14 @@ func decodeDirectStructSliceAt(
 	}
 	capCount := 4
 	if pos != 0 {
-		// Size nested struct slices from a bounded structural-index walk. The
-		// decoder then allocates one exact backing for ordinary arrays and does
-		// not scan whole subtrees again in deeply recursive documents.
-		if n, exact := it.countArrayHint(pos, 192); exact && n > 0 {
+		// The syntax walk records the object-element count for each array
+		// that starts with an object, so the decoder allocates one exact
+		// backing for arrays of objects and never grows or copies it. A
+		// position without a recorded count falls back to a bounded
+		// structural-index walk.
+		if n := it.arrayLenAt(pos); n > 0 {
+			capCount = n
+		} else if n, exact := it.countArrayHint(pos, 192); exact && n > 0 {
 			capCount = n
 		}
 	}
@@ -401,9 +405,12 @@ func decodeAnySliceAt(
 		setDecodeSliceHeaderPtr(hdr, unsafe.Pointer(&decodeEmptySliceBase), 0, 0)
 		return p + 1, nil
 	}
-	n := 4
-	if c, flat := it.countFlatArrayFast(pos); flat && c > n {
-		n = c
+	n := it.arrayLenAt(pos)
+	if n <= 0 {
+		n = 4
+		if c, flat := it.countFlatArrayFast(pos); flat && c > n {
+			n = c
+		}
 	}
 	out := make([]any, 0, n)
 	for {
@@ -543,7 +550,10 @@ func decodeMapStringStringAt(
 		setMapHeader[map[string]string](dst, map[string]string{})
 		return p + 1, nil
 	}
-	n := it.countFlatObjectHint(pos)
+	n := it.objectLenAt(pos)
+	if n == 0 {
+		n = it.countFlatObjectHint(pos)
+	}
 	n = max(n, 4)
 	out := make(map[string]string, n)
 	for {
@@ -606,7 +616,10 @@ func decodeMapInt64StringAt(
 		setMapHeader[map[int64]string](dst, map[int64]string{})
 		return p + 1, nil
 	}
-	n := it.countFlatObjectHint(pos)
+	n := it.objectLenAt(pos)
+	if n == 0 {
+		n = it.countFlatObjectHint(pos)
+	}
 	n = max(n, 4)
 	out := make(map[int64]string, n)
 	for {
@@ -664,7 +677,10 @@ func decodeMapUint64StringAt(
 		setMapHeader[map[uint64]string](dst, map[uint64]string{})
 		return p + 1, nil
 	}
-	n := it.countFlatObjectHint(pos)
+	n := it.objectLenAt(pos)
+	if n == 0 {
+		n = it.countFlatObjectHint(pos)
+	}
 	n = max(n, 4)
 	out := make(map[uint64]string, n)
 	for {

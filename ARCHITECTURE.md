@@ -8,18 +8,18 @@ files are `internal/number/numberformat_le.go` and
 loads and stores. All parsing kernels use portable word-at-a-time (SWAR)
 arithmetic, lookup tables, and branchless masks.
 
-The production tree has 35.5k lines across 78 files (excluding tests):
+The production tree has 40.4k lines across 86 files (excluding tests):
 
 | Package | Files | Lines | Role |
 |---|---:|---:|---|
-| `json` | 5 | 1,817 | facade compatible with `encoding/json` |
-| `encode` | 20 | 9,850 | encoder: `Marshal` and the streaming `Encoder` |
-| `decode` | 27 | 14,627 | decoder: `UnmarshalJSON`, the streaming `Decoder`, `ValidJSON` |
+| `json` | 6 | 1,731 | facade compatible with `encoding/json` |
+| `encode` | 21 | 10,526 | encoder: `Marshal` and the streaming `Encoder` |
+| `decode` | 31 | 18,740 | decoder: `UnmarshalJSON`, the streaming `Decoder`, `ValidJSON` |
 | `internal/number` | 12 | 6,547 | number grammar, decimal↔binary64 conversion, output format |
-| `internal/scan` | 5 | 948 | 64-byte block scanner and structural index |
-| `internal/strings` | 1 | 515 | unescape kernel |
-| `internal/utf8` | 3 | 686 | SWAR UTF-8 validator |
-| `internal/structfields` | 1 | 190 | shared `encoding/json` struct field discovery and tag rules |
+| `internal/scan` | 5 | 951 | 64-byte block scanner and structural index |
+| `internal/strings` | 1 | 514 | unescape kernel |
+| `internal/utf8` | 5 | 914 | SWAR UTF-8 validator and U+FFFD replacement |
+| `internal/structfields` | 1 | 196 | shared `encoding/json` struct field discovery and tag rules |
 | root `sj` | 4 | 263 | public error model, raw token types, `Padding` |
 
 ## Reading guide: depth, seams, locality
@@ -137,7 +137,7 @@ objects on success.
 
 ## `encode` (deep module)
 
-The exported interface has two entry points. The implementation has 19 files.
+The exported interface has two entry points. The implementation has 21 files.
 
 | File | Responsibility |
 |---|---|
@@ -165,7 +165,7 @@ The exported interface has two entry points. The implementation has 19 files.
 ## `decode` (deep module)
 
 The exported interface has `UnmarshalJSON`, `ValidJSON`, and the streaming
-`Decoder`. The implementation has 25 files.
+`Decoder`. The implementation has 31 files.
 
 | File | Responsibility |
 |---|---|
@@ -177,7 +177,7 @@ The exported interface has `UnmarshalJSON`, `ValidJSON`, and the streaming
 | `decode/decode_reflect.go` | Reflection decoder: `decodeValueAt`, `decodeArrayAt`, `decodeSliceAt`, `decodeMapAt`, `decodeStructAt`, skip helpers, and bit-overflow checks. `decodeValueAt` does plan lookup, and handles `Unmarshaler` and raw or hook targets via `hookRaw` borrow semantics. |
 | `decode/decode_plan.go` | Per-call `decodeContext` and `decodePlanStore`: `decodePlan` with field offsets, tags, `quoted`, `raw`, `custom`, and direct-struct flags. The file also holds inline first plans, a 64-slot direct-mapped type cache keyed by type word, and a root out-type cache. The file builds plans from `reflect.Type`. |
 | `decode/decode_syntax.go` | Syntax-only validation for entry points compatible with `encoding/json`. `validateSyntaxWalk*` works over structural indexes (grammar, literals, depth; number and escape syntax only). `validateSyntaxRoot` does full token validation for root raw targets. `validateSkippedTokens` validates tokens that the decoder skips. `rootValueEndByte` is a helper. |
-| `decode/decode_validate.go` | Token validation kernels: `validateEscapedString`, `validateStringBackslash`, `validateNumberQuick`, and `validateNumberValue`. The file also holds index-driven `validateWalk` and `jsonValue.Validate`. It also holds the single-pass `ValidJSON` scanner: `validJSONSpace`, `validJSONString`, `validJSONNumber`, `validJSONUTF8`, `validSpecialMask`, and `validationStack`. |
+| `decode/decode_validate.go` | Token validation kernels: `validateEscapedString`, `validateStringBackslash`, `validateNumberQuick`, and `validateNumberValue`. The file also holds index-driven `validateWalk` and `jsonValue.Validate`. It also holds the single-pass `ValidJSON` scanner: `validJSONSpace`, `validJSONString`, `validJSONNumber`, `validSpecialMask`, and `validationStack`. |
 | `decode/decode_validate_any.go` | Generic decoder with validation for `*any` and `*interface{}` targets. `tryDecodeRootAnyValidating` checks grammar (delimiters, literals, depth, single root, content after the root) while it builds the value. `decodeStringAppendRange` reuses the arena string append. If a failure occurs, the code discards the partial value, so `UnmarshalJSON` falls back to the pre-pass path for the exact error. |
 | `decode/decode_generic.go` | Direct decode from structural indexes into `interface{}` without cursor re-scans: `decodeGenericAt`, `decodeGenericArrayAt`, `decodeGenericObjectAt`, and `decodeGenericNumberAt`. The file also holds element-count hints: `countArrayFast`, `countArrayHint`, `countFlatArrayFast`, `countFlatObjectHint`, and `countObjectMembersExact`. |
 | `decode/decode_builtin.go` | Decoders for built-in targets: scalar `decode*Into`, including `decodeBoolInto`, `decodeStringInto`, `decodeIntInto`, `decodeUintInto`, and `decodeFloatInto`. The file also holds typed array and slice decoders for int64, float64, string, and int64 matrices, plus the `*ElemAt` element accessors that typed slices use. |
@@ -197,6 +197,9 @@ The exported interface has `UnmarshalJSON`, `ValidJSON`, and the streaming
 | `decode/decode_byteclass.go` | One `[256]byte` byte-class table (space, structural, delimiter, number terminator) behind the predicates that the parser, validator, and stream decoder share. |
 | `decode/decode_atom.go` | One matcher for `true`, `false`, and `null` atoms that the parser, validator, and scalar fast paths share. |
 | `decode/decode_compat.go` | `encoding/json` compatibility helpers for the reflection decoder: `fieldImplementsJSONHook`, `mapKeyKindOf`, `mapKeyValueOf`, `numberKeyError`, `decodeQuotedValueAt`, `decodeQuotedContent`, and `unquoteQuotedContent`. The file also holds the two facade hooks `Decoder.Init` and `Decoder.RemainingBytes`. |
+| `decode/decode_utf8.go` | Invalid UTF-8 replacement for the decoder (`fixString`, `fixUTF8Bytes`, `fixUTF8Buf`). When the scanner reports invalid UTF-8, materialized strings and map keys replace each invalid byte with U+FFFD, the same as `encoding/json`. On valid documents the helpers test one flag. |
+| `decode/decode_root_fast.go` | Single-pass streaming check for raw-root targets (`RawMessage`, `RawString`, `json.Unmarshaler`). It validates grammar, escapes, numbers, nesting, trailing content and UTF-8 while it finds the root byte span. Unusual input falls back to the general path. |
+| `decode/decode_optimistic.go` | Optimistic single-pass cursor decoder for plain root targets: structs, struct slices, maps, interface fields, `time.Time`, `TextUnmarshaler`, `json.Number`, base64 `[]byte`, `,string`, embedded structs, nested pointers, nullable values and scalar arrays. It returns false on any doubt, and `decode.go` then runs the canonical pipeline, so results and errors stay identical. |
 
 ## `internal/*` kernels
 
@@ -223,6 +226,8 @@ The exported interface has `UnmarshalJSON`, `ValidJSON`, and the streaming
 | `internal/utf8/utf8.go` | `Valid`, `ValidPrefix`, `ValidPrefixWithIncompleteTail` (tolerates one truncated sequence at the end for unclosed streaming strings). |
 | `internal/utf8/utf8_swar.go` | Word classifiers (`wordClasses`, `checkWord`, `slowWordClass`) and `validUTF8`. |
 | `internal/utf8/utf8_block.go` | 8x8 byte transpose (`transpose8x8`) and block state machine (`utf8BlockState`). |
+| `internal/utf8/replace.go` | `ValidString`, `ReplaceInvalid`, and `AppendReplaceInvalid` replace each invalid UTF-8 byte with U+FFFD, matching `encoding/json`. |
+| `internal/utf8/utf8_fast.go` | `proveFast` and the `u3*` tables prove that a string of at least 256 bytes is a whole number of valid three-byte sequences. `validUTF8` calls it before the exact state machine and falls back on any other shape. |
 
 ### `internal/number`
 
@@ -291,12 +296,13 @@ hot loop. It does not thread an interface into the kernel.
 | Field discovery (tags, embedded fields, `omitempty`, `,string`) | `internal/structfields/structfields.go` |
 | Marshal plan (size estimate, key words, paths) | `encode/marshal_plan.go`, `encode/jsoncompat.go` |
 | Scalar format (ints, floats, time, bool) | `encode/marshal_format.go`, `encode/timeformat.go`, `internal/number/numberformat.go`, `internal/number/numberfloat.go`, `internal/number/numberzmij.go` |
-| Struct encode and stream key words | `encode/marshal_struct.go`, `encode/marshal_plan.go` (`keyComma`, `keyWord0`, `keyWord1`) |
+| Struct encode and stream key words (up to 32 bytes) | `encode/marshal_struct.go`, `encode/marshal_plan.go` (`keyComma`, `keyWord0` to `keyWord3`) |
 | Slice, array, and map encode | `encode/marshal_collection.go`, `encode/marshal_slices.go`, `encode/marshal_arrays.go`, `encode/mapiter.go` |
 | `any` encode | `encode/marshal_encode.go` (eface words, `writeAny`, `encIface`) |
 | String escape (encode) | `encode/marshal_string.go`, `encode/escape.go`, `encode/escape_fast.go`, `internal/scan/masks.go` |
 | Byte classes and atom match (decode) | `decode/decode_byteclass.go`, `decode/decode_atom.go` |
 | Decoder entry and grammar pre-pass | `decode/decode.go`, `decode/decode_parser.go`, `decode/decode_syntax.go`, `decode/decode_validate.go` |
+| Single-pass decode paths | `decode/decode_optimistic.go` (planned root targets), `decode/decode_root_fast.go` (raw root targets), `decode/decode_utf8.go` (U+FFFD fix-up) |
 | Reflection decode and plans | `decode/decode_reflect.go`, `decode/decode_plan.go`, `decode/decode_compat.go`, `decode/decode_iter.go`, `decode/decode_values.go`, `decode/decode_value.go` |
 | Typed, nested, and direct decode fast paths | `decode/decode_builtin.go`, `decode/decode_fast_paths.go`, `decode/decode_direct.go`, `decode/decode_raw.go`, `decode/decode_nested.go`, `decode/decode_scalar_fast.go` |
 | Number scan and float parse | `decode/decode_number.go`, `decode/decode_swar.go`, `internal/number/numberparsing.go`, `internal/number/fast_float.go`, `internal/number/numberparsing_tables.go` |
@@ -313,18 +319,16 @@ hot loop. It does not thread an interface into the kernel.
 
 ```mermaid
 flowchart TB
-    IN["input []byte"] --> BOM{"UTF-8 BOM?"}
-    BOM -->|"yes: reject (UnmarshalJSON)"| ERR["*sj.Error"]
-    BOM -->|"strip (parser path)"| POOL["borrowParser (sync.Pool)<br/>padInputContent: copy + 64 zero bytes"]
-    POOL --> SHORT["shortcut index builders<br/>decode_scalar_fast: lone scalar / tiny container"]
-    SHORT -->|"not eligible"| S1["scan.IndexesWithOptions<br/>64-byte SWAR block classifier<br/>+ internal/utf8 validation"]
-    SHORT -->|"eligible"| IDX
-    S1 --> IDX["structural indexes []uint32<br/>+ iterator state (depth, flags)"]
-    IDX --> ROOTFAST["root fast paths<br/>decode_fast_paths · decode_builtin · decode_direct · decode_raw<br/>(builtin slices, struct arrays, matrices)"]
-    ROOTFAST -->|"not handled, *any target"| ANYV["validating generic decode<br/>decode_validate_any: tryDecodeRootAnyValidating"]
-    ANYV -->|"success"| OUT
-    ANYV -->|"any error: fall back"| PRE
-    ROOTFAST -->|"not handled"| PRE["grammar-only pre-pass<br/>decode_syntax: validateSyntaxRootGrammar<br/>(validateSyntaxRoot for raw/hook targets)"]
+    IN["input []byte"] --> BOM{"leading UTF-8 BOM bytes?"}
+    BOM -->|"yes: reject"| ERR["*sj.Error"]
+    BOM -->|"no"| RAWFAST["decodeRootRawFast (decode_root_fast)<br/>one streaming pass: grammar, escapes, numbers,<br/>depth, trailing content, UTF-8, root span"]
+    RAWFAST -->|"handled: raw target"| HOOK["call the hook with the root bytes<br/>RawMessage / RawString / json.Unmarshaler"]
+    RAWFAST -->|"not a raw target or declined"| OPT["tryOptimisticUnmarshal (decode_optimistic)<br/>single-pass cursor decode for plain root targets:<br/>structs, struct slices, maps, any, time.Time,<br/>TextUnmarshaler, Number, []byte, ,string, pointers"]
+    OPT -->|"success"| OUT["Go value"]
+    OPT -->|"declined (unsupported shape or any error)"| POOL["borrowParser + iterate -> scan.IndexesWithOptions<br/>structural indexes []uint32 + iterator state<br/>Result.UTF8OK (invalid UTF-8 is not a scan error)"]
+    POOL --> ROOTFAST["root fast paths<br/>decode_strict_builtin_slice · tryDecodeRootStructSliceValidating · tryDecodeRootAnyValidating"]
+    ROOTFAST -->|"handled"| OUT
+    ROOTFAST -->|"not handled"| PRE["grammar pre-pass<br/>decode_syntax: validateSyntaxRootGrammar<br/>(validateSyntaxRoot for raw/hook targets)"]
     PRE -->|"syntax error"| ERR
     PRE --> MODE["decodeValidatedMode<br/>root typed dispatch"]
     MODE --> REFL["reflection decoder<br/>decode_reflect + decode_plan cache"]
@@ -335,12 +339,27 @@ flowchart TB
     REFL --> ARENA["per-call decode arena<br/>decode_arena: slice backings, pointer targets"]
     FAST --> ARENA
     ANY --> ARENA
-    ARENA --> OUT["Go value"]
+    REFL --> FIX["decode_utf8 fix-up on materialized strings<br/>it.fixUTF8: each invalid byte becomes U+FFFD"]
+    FAST --> FIX
+    FIX --> OUT
+    ARENA --> OUT
     VWD -->|"token error"| ERR
 ```
 
 Key properties:
 
+- **Three fast entries run in order.** `decodeRootRawFast` (`decode_root_fast.go`)
+  validates the whole document and returns the root byte span for a raw root
+  target (`RawMessage`, `RawString`, `json.Unmarshaler`) in one streaming
+  pass; any input it declines falls back to the canonical path.
+  `tryOptimisticUnmarshal` (`decode_optimistic.go`) decodes plain root targets
+  in one cursor pass over the bytes, with no structural index and no grammar
+  walk. It covers structs, struct slices, maps, interface fields,
+  `time.Time`, `TextUnmarshaler`, `json.Number`, base64 `[]byte`, `,string`,
+  embedded structs, nested pointers, nullable values and scalar arrays. It
+  returns false on any doubt or invalid input, and the canonical pipeline
+  then runs from scratch. Errors and partial targets therefore always come
+  from the canonical decoder.
 - **Interface targets skip the pre-pass.** `UnmarshalJSON` into `*any` first
   runs `tryDecodeRootAnyValidating` (`decode_validate_any.go`). That function
   checks the same grammar while it builds the value. It returns success only
@@ -348,11 +367,16 @@ Key properties:
   a failure occurs, the code discards the partial value and runs the pre-pass
   path. Errors and `*out` on failure are therefore identical to the typed
   paths.
+- **Invalid UTF-8 is not a decode error.** The scanner reports
+  `Result.UTF8OK` instead of failing, and the iterator sets `fixUTF8` when
+  the flag is false. Every string materialization calls the `decode_utf8.go`
+  helpers, which replace each invalid byte with U+FFFD on that path only.
+  Valid documents pay one flag test. Raw targets keep the verbatim bytes.
 - The **grammar pre-pass** walks the structural indexes once for structure,
   literals, and depth. The decoder validates number syntax and string
   escapes as it consumes or skips each token (`validate-while-decode`). The
   decoder therefore does not repeat work for tokens that it reads. Root raw
-  targets (`RawMessage`, `RawString`, `json.Unmarshaler`) take the full token
+  targets that decline the one-pass validator take the full token
   validation walk because they receive bytes verbatim.
 - **SWAR float parse** lives in two layers. The decode-side inline fast paths
   (`decode_swar.go` `parseFloatFast`, `decode_number.go` `parseFloat64EndFast`)
@@ -406,7 +430,11 @@ Key properties:
   `reflect.Value` for primitive fields.
 - Strings probe `'"'`, `'\\'`, and control bytes with SWAR masks. Plain runs
   of 33 to 96 bytes have inline fast paths. Longer strings use the SWAR
-  `escapePlainRun` copy loop in `encode/escape.go`.
+  `escapePlainRun` copy loop in `encode/escape.go`. Strings with high-bit
+  bytes are checked with the SWAR UTF-8 validator; invalid bytes are replaced
+  by U+FFFD to match `encoding/json`, and `MarshalFast` skips the check.
+- Struct keys up to 32 bytes are preloaded in the plan as four words
+  (`keyWord0` to `keyWord3`) and written inline without a slice lookup.
 - Integer-valued floats in `[1e8, 2^53)` take an integer fast path. Other
   finite floats use the Zmij shortest formatter in `internal/number`.
 - When the runtime map layout probe succeeds, the code walks `map[string]any`
@@ -437,7 +465,7 @@ flowchart TB
 
     subgraph ENC["Streaming encode (encode.Encoder, json.Encoder fast path)"]
         EV["Encode(v)"] --> OUT["marshalOut with w set<br/>16 KiB streamBufferSize"]
-        OUT --> KEY["stream key words: encoded key ≤16 B<br/>stored from keyWord0 / keyWord1"]
+        OUT --> KEY["struct key words: encoded key ≤32 B<br/>stored from keyWord0 .. keyWord3"]
         KEY --> FLUSH{"buffer bound about to be crossed?"}
         FLUSH -->|"flush"| WR["writeAll(io.Writer, buf)"]
         FLUSH -->|"append in place"| OUT
@@ -456,9 +484,8 @@ flowchart TB
   the destination slice. Oversized elements switch to the buffered reader.
 - Stream encode writes through the same `marshalOut` sink bounded at 16 KiB.
   If a write would cross the bound, the code flushes to the writer. In stream
-  mode, `appendStructAt` stores struct encoded keys (`,"name":`) up to 16
-  bytes from two preloaded 64-bit words (`marshalField.keyWord0` and
-  `keyWord1`).
+  mode, the encoder stores struct encoded keys (`,"name":`) up to 32 bytes
+  from four preloaded 64-bit words (`marshalField.keyWord0` to `keyWord3`).
 
 ### Valid (`json.Valid`, `decode.ValidJSON`)
 
@@ -468,7 +495,7 @@ flowchart LR
     SCAN --> SPACE["validJSONSpace<br/>skip JSON whitespace"]
     SPACE --> VAL{"next byte"}
     VAL -->|"object or array start"| PUSH["validationStack: push container kind<br/>(inline + overflow extra stack)"]
-    VAL -->|"quoted string"| STR["validJSONString:<br/>validSpecialMask SWAR scan (quote/backslash/control)<br/>escapes and uXXXX syntax · validJSONUTF8"]
+    VAL -->|"quoted string"| STR["validJSONString:<br/>validSpecialMask SWAR scan (quote/backslash/control)<br/>escapes and uXXXX syntax"]
     VAL -->|"number"| NUM["validJSONNumber:<br/>grammar only, out-of-range literals accepted"]
     VAL -->|"true/false/null"| ATOM["literal match"]
     PUSH --> STACK["stack unchanged · depth limit 10000"]
@@ -479,9 +506,10 @@ flowchart LR
 ```
 
 `ValidJSON` is independent of the scanner. It makes one forward pass with
-inline UTF-8 and escape checks and no structural index allocation. It rejects
-invalid UTF-8 inside strings and a UTF-8 BOM. It accepts lone surrogate escapes
-and numbers that overflow `float64`. It allows a depth up to 10000 levels.
+inline escape checks and no structural index allocation. Like
+`encoding/json.Valid`, it accepts invalid UTF-8 inside strings and rejects a
+UTF-8 BOM. It accepts lone surrogate escapes and numbers that overflow
+`float64`. It allows a depth up to 10000 levels.
 
 ### Error model
 

@@ -17,8 +17,9 @@ change. It has the same API, the same output and the same error types as
 
 | | ns/op | allocations | |
 |---|---:|---:|---|
-| **sj** | **0.32x** | **0.19x** | pure Go |
-| SonicJSON | 0.58x | 1.90x | assembly |
+| **sj** | **0.29x** | **0.22x** | pure Go |
+| GoJSON | 0.44x | 0.62x | pure Go |
+| SonicJSON | 0.53x | 1.90x | assembly |
 | `encoding/json` | 1.00x | 1.00x | baseline |
 
 ## Install and use
@@ -63,18 +64,34 @@ per-cell numbers are in [RESULTS.md](RESULTS.md).
   <img alt="jsonbench geomean by value type" src="docs/img/bench-type.svg">
 </picture>
 
-- Fastest in **25 of 36** cells. In the other 11 cells, JSONIterator leads
-  the 6 RawValue Marshal cells. It copies the raw bytes back without
-  validation, compaction or HTML escape. sj does all three, as
-  `encoding/json` requires. SonicJSON leads the 5 Unmarshal cells: it uses
-  NEON assembly on arm64, and it does not build on every Go architecture.
-- **Streaming**: `Encoder` 3.2 GB/s, `Decoder` 1.8 GB/s, 2 allocations per
+- Fastest in **17 of 36** cells. The 6 RawValue Marshal cells go to
+  JSONIterator, which copies the raw bytes back without validation,
+  compaction or HTML escape. sj does all three, as `encoding/json` requires.
+  GoJSON v0.12.0 leads 2 Concrete and 4 RawValue Unmarshal cells by 1.00 to
+  1.09x, and SonicJSON leads 5 Interface Unmarshal cells and 2 StringUnicode
+  Concrete cells by 1.11 to 1.60x (it uses NEON assembly on arm64 and does
+  not build on every Go architecture).
+- **Against the three behaviour-compatible libraries**: sj is faster than
+  GoJSON in 29 of 36 cells (17 of 18 Marshal cells and 12 Unmarshal cells),
+  than SonicJSON in 28, than JSONIterator in 30, and than SonnetJSON and
+  SegmentJSON in all 36.
+- **Streaming**: `Encoder` 3.0 GB/s, `Decoder` 1.8 GB/s, 2 allocations per
   operation. sj is fastest of the nine libraries in both.
 - **`json.Valid`**: approximately 40 ns for a small document, 0 allocations.
 - **`json.Marshal` and `json.Unmarshal` parity is included in those numbers.**
   The encoder escapes HTML by default, sorts map keys, and validates and
   compacts raw JSON. It includes the `encoding/json` float layout, base64
   `[]byte`, `omitzero`, `,string` and the standard error types.
+
+On `goccy/go-json`'s own benchmark suite (9 realistic payloads, `std`
+behaviour = the same output as `encoding/json`), encode is at parity: geomean
+1.01x of GoJSON, faster on the `any`-typed Twitter payload and the Go source
+tree, within 1.12 to 1.32x on the rest. Decode is behind, 1.40x geomean
+(small 1.67x, medium 2.19x, large 1.95x, code 0.86x): an optimistic
+single-pass decoder handles plain structs and struct slices, maps, interface
+fields and custom hooks, and falls back to the canonical pipeline on any
+error. The full table is in
+[RESULTS.md](RESULTS.md#7-gojsons-benchmark-suite-9-realistic-payloads).
 
 The speed comes from a portable SWAR 64-byte structural scanner, cached
 encode and decode plans for each type, and fast paths for typed decode. It
@@ -94,15 +111,15 @@ parses and formats floats and integers (`internal/number`). See
 - it handles the `MarshalJSON`, `UnmarshalJSON` and `TextMarshaler` hooks,
   `RawMessage` validation and compaction, and `Number` literals in the same
   way as `encoding/json`;
-- RFC 8259 conformance: it accepts every `y_` case of the JSONTestSuite and
-  rejects every `n_` case. Lone surrogate escapes decode to U+FFFD.
+- `encoding/json` handling of invalid UTF-8: `Marshal` replaces invalid UTF-8
+  in Go strings and map keys with U+FFFD, `Unmarshal` replaces invalid UTF-8
+  inside JSON strings with U+FFFD, and `Valid` accepts it inside strings;
+- JSONTestSuite conformance: it matches `encoding/json` on every case of the
+  corpus (318 files). Lone surrogate escapes decode to U+FFFD.
 
 Known differences follow. All are deliberate, and none affect well-formed
 `encoding/json` workloads:
 
-- **Invalid UTF-8**: `Marshal` preserves invalid bytes verbatim and
-  `Unmarshal` rejects invalid UTF-8 inside JSON strings (RFC 8259 section
-  8.1). `encoding/json` replaces invalid bytes with U+FFFD.
 - **Cyclic pointers**: the encoder does not detect them. It can overflow the
   stack instead of returning `UnsupportedValueError`.
 - **Unmarshal stops at the first type error.** It does not decode the other
@@ -120,17 +137,20 @@ functions and methods:
 - `json.MarshalFast(v)` gives map keys in Go map iteration order (not sorted)
   and no HTML escape. The encoder writes `RawMessage` or `MarshalJSON` output
   verbatim without validation or compaction.
-- `json.UnmarshalFast(data, v)` skips the UTF-8 validation of the whole
-  document.
+- `json.UnmarshalFast(data, v)` keeps invalid UTF-8 bytes in strings verbatim
+  and skips the whole-document UTF-8 validation. `json.MarshalFast` keeps
+  invalid UTF-8 bytes in Go strings verbatim.
 - `Encoder.SetSortMapKeys(false)` gives unsorted map keys for streaming
   encode operations. `SetEscapeHTML(false)` also exists.
 
-Fast mode removes 72 to 86% of RawValue Marshal time. It cuts TwitterStatus
-Interface Marshal from 296 to 208 us and drops StringUnicode Concrete
-Unmarshal from 6.4 to 3.9 us. Because Go's map implementation limits the
-Interface Unmarshal cells, fast mode does not beat SonicJSON on them. Use fast
-mode only when deterministic map order, HTML-safe output, validated raw JSON
-or strict UTF-8 is not necessary.
+Fast mode removes 83 to 90% of RawValue Marshal time. It cuts TwitterStatus
+Interface Marshal from 295 to 190 us, SyntheaFHIR Interface Marshal from 666
+to 621 us, and StringUnicode Concrete Unmarshal from 5.7 to 3.3 us. With fast
+mode, sj beats SonicJSON on both measured StringUnicode Unmarshal cells;
+SonicJSON still leads the other Interface Unmarshal cells by 1.01 to 1.14x
+because Go's map build dominates them. Use fast mode only when deterministic
+map order, HTML-safe output, validated raw JSON or U+FFFD replacement of
+invalid UTF-8 is not necessary.
 
 ## Package layout
 
